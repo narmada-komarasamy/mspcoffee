@@ -1152,3 +1152,45 @@
     height: min(52vh, 520px);
   }
 }
+
+.reviewTyping {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 12px 0 6px;
+}
+
+.reviewTyping label,
+.baminiPaste summary,
+.baminiPasteFields label {
+  color: #213629;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.reviewTyping select {
+  width: auto;
+}
+
+.baminiPaste {
+  margin-block: 8px 14px;
+}
+
+.baminiPaste summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.baminiPasteFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-block: 8px;
+}
+
+@media (max-width: 550px) {
+  .baminiPasteFields {
+    grid-template-columns: 1fr;
+  }
+}

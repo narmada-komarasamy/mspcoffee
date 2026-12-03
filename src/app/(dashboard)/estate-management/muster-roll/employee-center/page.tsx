@@ -3,10 +3,11 @@ import { DateInput } from '@/components/ui/date-input';
 import { formatDateTime as formatAppDateTime } from '@/lib/date-format';
 
 
-import { ChangeEvent, InputHTMLAttributes, TextareaHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, InputHTMLAttributes, KeyboardEvent, TextareaHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save, Search, Trash2, Upload, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { baminiKey, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
 import css from "./employee-center.module.css";
 
@@ -758,15 +759,95 @@ function transliterateRomanTamil(value: string, finalizeEnd = false) {
   });
 }
 
+function useBaminiInput(
+  enabled: boolean,
+  onValueChange: (value: string) => void,
+) {
+  const prefix = useRef("");
+  const clear = () => { prefix.current = ""; };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (!enabled || event.defaultPrevented || event.nativeEvent.isComposing ||
+        event.ctrlKey || event.metaKey || event.altKey) {
+      clear();
+      return;
+    }
+    if (event.key === "Shift") return;
+    if (event.key === "Backspace" && prefix.current) {
+      event.preventDefault();
+      clear();
+      return;
+    }
+    if (event.key.length !== 1) {
+      clear();
+      return;
+    }
+
+    const input = event.currentTarget;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (start === null || end === null) return;
+    const edit = baminiKey(input.value.slice(0, start), event.key, prefix.current);
+    prefix.current = edit?.prefix ?? "";
+    if (!edit) return;
+    event.preventDefault();
+    if (!edit.insert) return;
+
+    input.setRangeText(edit.insert, start - edit.remove, end, "end");
+    onValueChange(input.value);
+  };
+
+  return { clear, onKeyDown };
+}
+
+function BaminiPaste({ disabled }: { disabled: boolean }) {
+  const [source, setSource] = useState("");
+  const [message, setMessage] = useState("");
+  const converted = legacyBaminiToTamil(source);
+  const result = useRef<HTMLTextAreaElement>(null);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(converted);
+      setMessage("Tamil text copied. Paste it into the field you are correcting.");
+    } catch {
+      result.current?.focus();
+      result.current?.select();
+      setMessage("The Tamil text is selected. Copy it and paste it into the field you are correcting.");
+    }
+  };
+
+  return (
+    <details className={css.baminiPaste}>
+      <summary>Paste Bamini text from Word</summary>
+      <p>Paste only the Bamini text you want to convert. Check the Tamil result before copying it into a field.</p>
+      <div className={css.baminiPasteFields}>
+        <label>Bamini text
+          <textarea className={css.textarea} value={source} disabled={disabled}
+            onChange={(event) => { setSource(event.target.value); setMessage(""); }} />
+        </label>
+        <label>Converted Tamil
+          <textarea ref={result} className={css.textarea} lang="ta-IN" value={converted} readOnly />
+        </label>
+      </div>
+      <button type="button" className="msp-action-button msp-action-button--secondary"
+        disabled={disabled || !converted.trim()} onClick={() => void copy()}>Copy Tamil text</button>
+      <p role="status">{message}</p>
+    </details>
+  );
+}
+
 type TamilTextInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & {
   value: string;
   onValueChange: (value: string) => void;
   transliterate?: boolean;
+  bamini?: boolean;
 };
 
-function TamilTextInput({ value, onValueChange, transliterate = true, ...props }: TamilTextInputProps) {
+function TamilTextInput({ value, onValueChange, transliterate = true, bamini = false, ...props }: TamilTextInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
+  const baminiInput = useBaminiInput(bamini, onValueChange);
 
   useEffect(() => {
     if (composingRef.current || !inputRef.current || inputRef.current.value === value) return;
@@ -779,10 +860,19 @@ function TamilTextInput({ value, onValueChange, transliterate = true, ...props }
       ref={inputRef}
       lang="ta-IN"
       inputMode={props.inputMode ?? "text"}
-      autoCorrect={props.autoCorrect ?? "on"}
-      spellCheck={props.spellCheck ?? true}
+      autoCorrect={props.autoCorrect ?? (bamini ? "off" : "on")}
+      spellCheck={props.spellCheck ?? !bamini}
       defaultValue={value}
+      onKeyDown={(event) => {
+        props.onKeyDown?.(event);
+        if (!composingRef.current) baminiInput.onKeyDown(event);
+      }}
+      onPointerDown={(event) => {
+        baminiInput.clear();
+        props.onPointerDown?.(event);
+      }}
       onCompositionStart={(event) => {
+        baminiInput.clear();
         composingRef.current = true;
         props.onCompositionStart?.(event);
       }}
@@ -794,6 +884,7 @@ function TamilTextInput({ value, onValueChange, transliterate = true, ...props }
         props.onCompositionEnd?.(event);
       }}
       onChange={(event) => {
+        baminiInput.clear();
         const rawValue = event.target.value;
         const nextValue = transliterate ? transliterateRomanTamil(rawValue) : rawValue;
         if (nextValue !== rawValue) {
@@ -805,6 +896,7 @@ function TamilTextInput({ value, onValueChange, transliterate = true, ...props }
         if (!composingRef.current) onValueChange(nextValue);
       }}
       onBlur={(event) => {
+        baminiInput.clear();
         if (transliterate) {
           const nextValue = transliterateRomanTamil(event.currentTarget.value, true);
           event.currentTarget.value = nextValue;
@@ -820,11 +912,13 @@ type TamilTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onC
   value: string;
   onValueChange: (value: string) => void;
   transliterate?: boolean;
+  bamini?: boolean;
 };
 
-function TamilTextarea({ value, onValueChange, transliterate = true, ...props }: TamilTextareaProps) {
+function TamilTextarea({ value, onValueChange, transliterate = true, bamini = false, ...props }: TamilTextareaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
+  const baminiInput = useBaminiInput(bamini, onValueChange);
 
   useEffect(() => {
     if (composingRef.current || !textareaRef.current || textareaRef.current.value === value) return;
@@ -837,10 +931,19 @@ function TamilTextarea({ value, onValueChange, transliterate = true, ...props }:
       ref={textareaRef}
       lang="ta-IN"
       inputMode={props.inputMode ?? "text"}
-      autoCorrect={props.autoCorrect ?? "on"}
-      spellCheck={props.spellCheck ?? true}
+      autoCorrect={props.autoCorrect ?? (bamini ? "off" : "on")}
+      spellCheck={props.spellCheck ?? !bamini}
       defaultValue={value}
+      onKeyDown={(event) => {
+        props.onKeyDown?.(event);
+        if (!composingRef.current) baminiInput.onKeyDown(event);
+      }}
+      onPointerDown={(event) => {
+        baminiInput.clear();
+        props.onPointerDown?.(event);
+      }}
       onCompositionStart={(event) => {
+        baminiInput.clear();
         composingRef.current = true;
         props.onCompositionStart?.(event);
       }}
@@ -852,6 +955,7 @@ function TamilTextarea({ value, onValueChange, transliterate = true, ...props }:
         props.onCompositionEnd?.(event);
       }}
       onChange={(event) => {
+        baminiInput.clear();
         const rawValue = event.target.value;
         const nextValue = transliterate ? transliterateRomanTamil(rawValue) : rawValue;
         if (nextValue !== rawValue) {
@@ -863,6 +967,7 @@ function TamilTextarea({ value, onValueChange, transliterate = true, ...props }:
         if (!composingRef.current) onValueChange(nextValue);
       }}
       onBlur={(event) => {
+        baminiInput.clear();
         if (transliterate) {
           const nextValue = transliterateRomanTamil(event.currentTarget.value, true);
           event.currentTarget.value = nextValue;
@@ -900,6 +1005,8 @@ export default function EmployeeCenterPage() {
   const [readingForm, setReadingForm] = useState(false);
   const [review, setReview] = useState<FilledFormReview | null>(null);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  const [bamini, setBamini] = useState(false);
+  const reviewTyping = { transliterate: !review, bamini: Boolean(review) && bamini };
   const [reviewSaved, setReviewSaved] = useState(false);
   const originalFormLink = useRef<HTMLAnchorElement>(null);
   const originalFormFrame = useRef<HTMLIFrameElement>(null);
@@ -1046,6 +1153,7 @@ export default function EmployeeCenterPage() {
   };
 
   const updateFamily = (id: number, key: keyof Omit<FamilyMember, "id">, value: string) => {
+    if (review) setReviewConfirmed(false);
     setFamily((rows) =>
       rows.map((row) => (row.id === id ? { ...row, [key]: value } : row))
     );
@@ -1251,6 +1359,7 @@ export default function EmployeeCenterPage() {
         ? parseFilledHtml(await file.text())
         : applyParsedEmployeeForm(form, await parseEmployeeFormWithAi(file));
 
+      setBamini(false);
       setReview({
         file,
         kind,
@@ -1841,7 +1950,17 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           <section className={css.reviewHeader} aria-labelledby="review-title">
             <h2 id="review-title" ref={reviewHeading} tabIndex={-1}>Review uploaded form</h2>
             <p>{selectedEmployee ? <>Updating <strong>{selectedEmployee.full_name}</strong>.</> : "Creating a new applicant."}</p>
-            <p>Check the copied details against the original, especially the father’s / husband’s name and both addresses. You can type or paste Tamil corrections directly.</p>
+            <p>Check the copied details against the original, especially the father’s / husband’s name and both addresses.</p>
+            <div className={css.reviewTyping}>
+              <label htmlFor="review-tamil-input">Tamil input</label>
+              <select id="review-tamil-input" className={css.select} value={bamini ? "bamini" : "standard"}
+                disabled={saving} onChange={(event) => setBamini(event.target.value === "bamini")}>
+                <option value="standard">Standard Tamil</option>
+                <option value="bamini">Bamini keyboard</option>
+              </select>
+              <p>{bamini ? "Use your English (QWERTY) keyboard. The Tamil appears as you type." : "Use your device’s Tamil keyboard or paste Tamil text."}</p>
+            </div>
+            <BaminiPaste disabled={saving} />
             <div className={css.reviewActions}>
               <label className={css.reviewCheck}>
                 <input type="checkbox" checked={reviewConfirmed} disabled={saving}
@@ -1891,15 +2010,15 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                 <div className={css.grid}>
                   <div className={css.field}>
                     <FieldLabel en="Estate Name" ta="தோட்டத்தின் பெயர்" />
-                    <TamilTextInput transliterate={!review} className={css.input} value={form.estateName} onValueChange={(value) => update("estateName", value)} />
+                    <TamilTextInput {...reviewTyping} className={css.input} value={form.estateName} onValueChange={(value) => update("estateName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Full Name (as per Aadhaar)" ta="முழு பெயர் (ஆதார் அட்டையின்படி)" />
-                    <TamilTextInput transliterate={!review} className={css.input} value={form.fullName} onValueChange={(value) => update("fullName", value)} />
+                    <TamilTextInput {...reviewTyping} className={css.input} value={form.fullName} onValueChange={(value) => update("fullName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Father's / Husband's Name" ta="தகப்பனார் / கணவர் பெயர்" />
-                    <TamilTextInput transliterate={!review} className={review ? `${css.input} ${css.reviewCheckField}` : css.input} value={form.parentSpouseName} onValueChange={(value) => update("parentSpouseName", value)} />
+                    <TamilTextInput {...reviewTyping} className={review ? `${css.input} ${css.reviewCheckField}` : css.input} value={form.parentSpouseName} onValueChange={(value) => update("parentSpouseName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Date of Birth" ta="பிறந்த தேதி" />
@@ -1952,7 +2071,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Reference" ta="பரிந்துரைப்பவர்" />
-                    <TamilTextInput transliterate={!review} className={css.input} value={form.reference} onValueChange={(value) => update("reference", value)} />
+                    <TamilTextInput {...reviewTyping} className={css.input} value={form.reference} onValueChange={(value) => update("reference", value)} />
                   </div>
                 </div>
               </div>
@@ -1982,11 +2101,11 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             <div className={css.grid} style={{ marginTop: 16 }}>
               <div className={`${css.field} ${css.span2}`}>
                 <FieldLabel en="Permanent Address" ta="நிரந்தர முகவரி" />
-                <TamilTextarea transliterate={!review} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.permAddress} onValueChange={(value) => update("permAddress", value)} />
+                <TamilTextarea {...reviewTyping} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.permAddress} onValueChange={(value) => update("permAddress", value)} />
               </div>
               <div className={`${css.field} ${css.span2}`}>
                 <FieldLabel en="Current Address" ta="தற்போதைய முகவரி" />
-                <TamilTextarea transliterate={!review} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.currAddress} onValueChange={(value) => update("currAddress", value)} />
+                <TamilTextarea {...reviewTyping} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.currAddress} onValueChange={(value) => update("currAddress", value)} />
               </div>
             </div>
 
@@ -2010,8 +2129,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   {family.map((row, index) => (
                     <tr key={row.id}>
                       <td>{index + 1}</td>
-                      <td><TamilTextInput transliterate={!review} className={css.familyInput} value={row.name} onValueChange={(value) => updateFamily(row.id, "name", value)} /></td>
-                      <td><TamilTextInput transliterate={!review} className={css.familyInput} value={row.relationship} onValueChange={(value) => updateFamily(row.id, "relationship", value)} /></td>
+                      <td><TamilTextInput {...reviewTyping} className={css.familyInput} value={row.name} onValueChange={(value) => updateFamily(row.id, "name", value)} /></td>
+                      <td><TamilTextInput {...reviewTyping} className={css.familyInput} value={row.relationship} onValueChange={(value) => updateFamily(row.id, "relationship", value)} /></td>
                       <td><input className={css.familyInput} value={row.age} onChange={(e) => updateFamily(row.id, "age", e.target.value)} /></td>
                       <td><input className={css.familyInput} value={row.aadhaar} onChange={(e) => updateFamily(row.id, "aadhaar", e.target.value)} /></td>
                       <td className={css.removeCell}>
@@ -2041,9 +2160,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             <div className={`${css.grid} ${css.cols3}`}>
               <div className={css.field}><FieldLabel en="Employee ID / Code" ta="பணியாளர் எண்" /><input className={css.input} placeholder="MSP / SE / HR / ____" value={form.empId} onChange={(e) => update("empId", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="Date of Joining" ta="பணியில் சேர்ந்த தேதி" /><DateInput type="date" className={css.input} value={form.doj} onChange={(e) => update("doj", e.target.value)} /></div>
-              <div className={css.field}><FieldLabel en="Job Role / Designation" ta="பணி பதவி" /><TamilTextInput transliterate={!review} className={css.input} placeholder="e.g. Field Worker, Harvester" value={form.jobRole} onValueChange={(value) => update("jobRole", value)} /></div>
-              <div className={css.field}><FieldLabel en="Section / Division" ta="பிரிவு" /><TamilTextInput transliterate={!review} className={css.input} value={form.section} onValueChange={(value) => update("section", value)} /></div>
-              <div className={css.field}><FieldLabel en="Daily Wage / Salary" ta="தினசரி கூலி / சம்பளம்" /><TamilTextInput transliterate={!review} className={css.input} value={form.wage} onValueChange={(value) => update("wage", value)} /></div>
+              <div className={css.field}><FieldLabel en="Job Role / Designation" ta="பணி பதவி" /><TamilTextInput {...reviewTyping} className={css.input} placeholder="e.g. Field Worker, Harvester" value={form.jobRole} onValueChange={(value) => update("jobRole", value)} /></div>
+              <div className={css.field}><FieldLabel en="Section / Division" ta="பிரிவு" /><TamilTextInput {...reviewTyping} className={css.input} value={form.section} onValueChange={(value) => update("section", value)} /></div>
+              <div className={css.field}><FieldLabel en="Daily Wage / Salary" ta="தினசரி கூலி / சம்பளம்" /><TamilTextInput {...reviewTyping} className={css.input} value={form.wage} onValueChange={(value) => update("wage", value)} /></div>
               <div className={css.field}>
                 <FieldLabel en="Payment Mode" ta="சம்பளம் வழங்கும் முறை" />
                 <div className={css.radioRow}>
@@ -2060,8 +2179,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               </div>
               <div className={css.field}><FieldLabel en="Bank Account Number" ta="வங்கி கணக்கு எண்" /><input className={css.input} value={form.bankAcc} onChange={(e) => update("bankAcc", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="IFSC Code" ta="IFSC குறியீடு" /><input className={css.input} value={form.ifsc} onChange={(e) => update("ifsc", e.target.value)} /></div>
-              <div className={css.field}><FieldLabel en="Previous Experience (Years)" ta="முன் அனுபவம் (ஆண்டுகள்)" /><TamilTextInput transliterate={!review} className={css.input} value={form.experience} onValueChange={(value) => update("experience", value)} /></div>
-              <div className={css.field}><FieldLabel en="Education Level" ta="கல்வித் தகுதி" /><TamilTextInput transliterate={!review} className={css.input} value={form.education} onValueChange={(value) => update("education", value)} /></div>
+              <div className={css.field}><FieldLabel en="Previous Experience (Years)" ta="முன் அனுபவம் (ஆண்டுகள்)" /><TamilTextInput {...reviewTyping} className={css.input} value={form.experience} onValueChange={(value) => update("experience", value)} /></div>
+              <div className={css.field}><FieldLabel en="Education Level" ta="கல்வித் தகுதி" /><TamilTextInput {...reviewTyping} className={css.input} value={form.education} onValueChange={(value) => update("education", value)} /></div>
               <div className={css.field}><FieldLabel en="EPF/PF UAN / Member ID" ta="EPF/PF UAN எண்" /><input className={css.input} value={form.epf} onChange={(e) => update("epf", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="ESI Number (if applicable)" ta="ESI எண் (இருந்தால்)" /><input className={css.input} value={form.esi} onChange={(e) => update("esi", e.target.value)} /></div>
             </div>
@@ -2074,7 +2193,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <span className={`${css.blockTitleTa} ${css.tamil}`}>இதர தகவல்கள்</span>
             </div>
             <div className={`${css.grid} ${css.cols3}`}>
-              <div className={css.field}><FieldLabel en="Emergency Contact Name & Relation" ta="அவசரகால தொடர்பு பெயர் & உறவுமுறை" /><TamilTextInput transliterate={!review} className={css.input} value={form.emName} onValueChange={(value) => update("emName", value)} /></div>
+              <div className={css.field}><FieldLabel en="Emergency Contact Name & Relation" ta="அவசரகால தொடர்பு பெயர் & உறவுமுறை" /><TamilTextInput {...reviewTyping} className={css.input} value={form.emName} onValueChange={(value) => update("emName", value)} /></div>
               <div className={css.field}><FieldLabel en="Emergency Contact Number" ta="அவசரகால தொடர்பு எண்" /><input type="tel" className={css.input} value={form.emNumber} onChange={(e) => update("emNumber", e.target.value)} /></div>
               <div className={css.field}>
                 <FieldLabel en="Blood Group" ta="இரத்த வகை" />
@@ -2083,9 +2202,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => <option key={group}>{group}</option>)}
                 </select>
               </div>
-              <div className={`${css.field} ${css.span3}`}><FieldLabel en="Medical Conditions / Allergies" ta="மருத்துவப் பிரச்சினைகள் / ஒவ்வாமை" /><TamilTextarea transliterate={!review} className={css.textarea} value={form.medical} onValueChange={(value) => update("medical", value)} /></div>
-              <div className={css.field}><FieldLabel en="Nominee Name (for benefits)" ta="வாரிசுதாரர் பெயர்" /><TamilTextInput transliterate={!review} className={css.input} value={form.nomineeName} onValueChange={(value) => update("nomineeName", value)} /></div>
-              <div className={css.field}><FieldLabel en="Relation" ta="உறவுமுறை" /><TamilTextInput transliterate={!review} className={css.input} value={form.nomineeRel} onValueChange={(value) => update("nomineeRel", value)} /></div>
+              <div className={`${css.field} ${css.span3}`}><FieldLabel en="Medical Conditions / Allergies" ta="மருத்துவப் பிரச்சினைகள் / ஒவ்வாமை" /><TamilTextarea {...reviewTyping} className={css.textarea} value={form.medical} onValueChange={(value) => update("medical", value)} /></div>
+              <div className={css.field}><FieldLabel en="Nominee Name (for benefits)" ta="வாரிசுதாரர் பெயர்" /><TamilTextInput {...reviewTyping} className={css.input} value={form.nomineeName} onValueChange={(value) => update("nomineeName", value)} /></div>
+              <div className={css.field}><FieldLabel en="Relation" ta="உறவுமுறை" /><TamilTextInput {...reviewTyping} className={css.input} value={form.nomineeRel} onValueChange={(value) => update("nomineeRel", value)} /></div>
             </div>
           </section>
 
