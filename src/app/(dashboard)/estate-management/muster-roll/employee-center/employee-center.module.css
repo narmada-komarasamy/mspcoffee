@@ -1029,3 +1029,126 @@
     display: none;
   }
 }
+
+.registryReviewLayout {
+  max-width: 1380px;
+  margin-inline: auto;
+}
+
+.reviewShell {
+  overflow: visible;
+}
+
+.registryPanel[hidden],
+.toolbar[hidden],
+.documentPanel[hidden] {
+  display: none;
+}
+
+.reviewHeader {
+  padding: 20px clamp(18px, 3vw, 36px) 12px;
+  background: #fffefb;
+  border-bottom: 1px solid #dbd0b4;
+}
+
+.reviewHeader h2,
+.reviewOriginal h3,
+.reviewFieldsHeading {
+  margin: 0 0 6px;
+  color: #213629;
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.reviewHeader p {
+  margin: 0;
+  color: #635a48;
+  font-size: 14px;
+}
+
+.reviewActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 6px;
+}
+
+.reviewCheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.reviewStatus {
+  min-height: 1.5em;
+}
+
+.reviewLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 18px;
+  align-items: start;
+  padding: 18px clamp(18px, 3vw, 36px);
+}
+
+.reviewOriginal {
+  position: sticky;
+  top: 12px;
+  min-width: 0;
+  border: 1px solid #dbd0b4;
+  border-radius: 8px;
+  background: #fffefb;
+  padding: 14px;
+}
+
+.reviewFileName {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  color: #635a48;
+  font-size: 12px;
+}
+
+.reviewOriginal iframe,
+.reviewOriginal img {
+  display: block;
+  width: 100%;
+  height: min(67vh, 720px);
+  border: 1px solid #dbd0b4;
+  border-radius: 5px;
+  background: #f4efdd;
+  object-fit: contain;
+}
+
+.reviewFields {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dbd0b4;
+  border-radius: 8px;
+  background: #fffefb;
+  overflow-x: auto;
+}
+
+.reviewFields .personalLayout {
+  flex-wrap: wrap;
+}
+
+.reviewFields .reviewCheckField {
+  border-color: #b8863b;
+}
+
+@media (max-width: 880px) {
+  .reviewLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reviewOriginal {
+    position: static;
+  }
+
+  .reviewOriginal iframe,
+  .reviewOriginal img {
+    height: min(52vh, 520px);
+  }
+}

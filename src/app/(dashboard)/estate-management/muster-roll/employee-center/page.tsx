@@ -20,6 +20,14 @@ type FamilyMember = {
   aadhaar: string;
 };
 
+type FilledFormReview = {
+  file: File;
+  kind: "pdf" | "image" | "html";
+  employeeId: string;
+  path: string;
+  previous: { form: FormState; family: FamilyMember[]; photo: string; photoFile: File | null };
+};
+
 type ParsedEmployeeForm = Partial<FormState> & {
   family?: Omit<FamilyMember, "id">[];
 };
@@ -889,7 +897,14 @@ export default function EmployeeCenterPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploadingForm, setUploadingForm] = useState(false);
+  const [readingForm, setReadingForm] = useState(false);
+  const [review, setReview] = useState<FilledFormReview | null>(null);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  const [reviewSaved, setReviewSaved] = useState(false);
+  const originalFormLink = useRef<HTMLAnchorElement>(null);
+  const originalFormFrame = useRef<HTMLIFrameElement>(null);
+  const originalFormImage = useRef<HTMLImageElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [uploadingDocumentType, setUploadingDocumentType] = useState<EmployeeDocumentType | null>(null);
   const [documentNote, setDocumentNote] = useState("");
   const [documentNoteFile, setDocumentNoteFile] = useState<File | null>(null);
@@ -902,6 +917,24 @@ export default function EmployeeCenterPage() {
     setStatus(message);
     window.setTimeout(() => setStatus((current) => (current === message ? "" : current)), 3500);
   }, []);
+
+  useEffect(() => {
+    if (!review) return;
+
+    const original = review.kind === "pdf"
+      ? review.file.slice(0, review.file.size, "application/pdf")
+      : review.file;
+    const url = URL.createObjectURL(original);
+    const link = originalFormLink.current;
+    const frame = originalFormFrame.current;
+    const image = originalFormImage.current;
+    if (link) link.href = url;
+    if (frame) frame.src = url;
+    if (image) image.src = url;
+    reviewHeading.current?.focus();
+
+    return () => URL.revokeObjectURL(url);
+  }, [review]);
 
   const nextFamilyId = useMemo(
     () => Math.max(0, ...family.map((row) => row.id)) + 1,
@@ -1008,6 +1041,7 @@ export default function EmployeeCenterPage() {
   }, [loadEmployees]);
 
   const update = (key: keyof FormState, value: string) => {
+    if (review) setReviewConfirmed(false);
     setForm((current) => ({ ...current, [key]: value }));
   };
 
@@ -1018,6 +1052,7 @@ export default function EmployeeCenterPage() {
   };
 
   const removeFamily = (id: number) => {
+    if (review) setReviewConfirmed(false);
     setFamily((rows) => {
       if (rows.length === 1) return [blankFamily(rows[0].id)];
       return rows.filter((row) => row.id !== id);
@@ -1068,194 +1103,187 @@ export default function EmployeeCenterPage() {
     flash(`Loaded ${employee.full_name}`);
   };
 
-  const saveEmployee = async (
-    showMessage = true,
-    formToSave = form,
-    familyToSave = family,
-    photoToSave = photo,
-  ): Promise<string | null> => {
-    if (!formToSave.fullName.trim()) {
+  const saveEmployee = async (showMessage = true): Promise<string | null> => {
+    if (saving || readingForm) return null;
+    if (review && !reviewConfirmed) {
+      flash("Confirm you checked the copied details before saving.");
+      return null;
+    }
+    if (!form.fullName.trim()) {
       flash("Full name is required before saving");
       return null;
     }
 
     setSaving(true);
-    let photoPath = selectedEmployee?.photo_path ?? null;
-    let photoUrl: string | null = null;
+    try {
+      let attachment = {};
+      if (review) {
+        const { error } = await supabase.storage
+          .from("employee-center")
+          .upload(review.path, review.file, { upsert: true });
 
-    if (photoFile) {
-      const safeName = photoFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `${selectedId ?? crypto.randomUUID()}/${Date.now()}-${safeName}`;
-      const { error: uploadError } = await supabase.storage
-        .from("employee-center")
-        .upload(path, photoFile, { upsert: true });
+        if (error) {
+          flash(`Original form upload failed: ${error.message}`);
+          return null;
+        }
 
-      if (uploadError) {
-        setSaving(false);
-        flash(`Photo upload failed: ${uploadError.message}`);
+        attachment = {
+          application_form_path: review.path,
+          application_form_public_url: signedStorageUrl("employee-center", review.path),
+          application_form_file_name: review.file.name,
+          application_form_uploaded_at: new Date().toISOString(),
+        };
+      }
+
+      let photoPath = selectedEmployee?.photo_path ?? null;
+      let photoUrl: string | null = null;
+
+      if (photoFile) {
+        const safeName = photoFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `${review?.employeeId ?? selectedId ?? crypto.randomUUID()}/${Date.now()}-${safeName}`;
+        const { error: uploadError } = await supabase.storage
+          .from("employee-center")
+          .upload(path, photoFile, { upsert: true });
+
+        if (uploadError) {
+          flash(`Photo upload failed: ${uploadError.message}`);
+          return null;
+        }
+
+        photoPath = path;
+        photoUrl = signedStorageUrl("employee-center", path);
+      }
+
+      const payload = { ...payloadFromForm(form, photoUrl, photoPath), ...attachment };
+      const { data: saved, error } = selectedId
+        ? await supabase
+            .from("estate_employees")
+            .update(payload)
+            .eq("id", selectedId)
+            .select()
+            .single()
+        : review
+          ? await supabase
+              .from("estate_employees")
+              .upsert({ ...payload, id: review.employeeId })
+              .select()
+              .single()
+          : await supabase
+              .from("estate_employees")
+              .insert({ ...payload, status: "applicant" })
+              .select()
+              .single();
+
+      if (error) {
+        flash(`Save failed: ${error.message}`);
         return null;
       }
 
-      photoPath = path;
-      photoUrl = signedStorageUrl("employee-center", path);
-    }
-
-    const payload = payloadFromForm(formToSave, photoUrl, photoPath);
-    const { data: saved, error } = selectedId
-      ? await supabase
-          .from("estate_employees")
-          .update(payload)
-          .eq("id", selectedId)
-          .select()
-          .single()
-      : await supabase
-          .from("estate_employees")
-          .insert({ ...payload, status: "applicant" })
-          .select()
-          .single();
-
-    if (error) {
-      setSaving(false);
-      flash(`Save failed: ${error.message}`);
-      return null;
-    }
-
-    const employeeId = saved.id as string;
-    const { error: deleteFamilyError } = await supabase
-      .from("estate_employee_family_members")
-      .delete()
-      .eq("employee_id", employeeId);
-
-    if (deleteFamilyError) {
-      setSaving(false);
-      flash(`Saved employee, but family sync failed: ${deleteFamilyError.message}`);
-      return null;
-    }
-
-    const familyPayload = familyToSave
-      .map((row, index) => ({
-        employee_id: employeeId,
-        sort_order: index + 1,
-        name: toNullable(row.name),
-        relationship: toNullable(row.relationship),
-        age: toNullableNumber(row.age),
-        aadhaar_number: toNullable(row.aadhaar),
-      }))
-      .filter((row) => row.name || row.relationship || row.age !== null || row.aadhaar_number);
-
-    if (familyPayload.length) {
-      const { error: familyError } = await supabase
+      const employeeId = saved.id as string;
+      if (review) setReviewSaved(true);
+      setSelectedId(employeeId);
+      const { error: deleteFamilyError } = await supabase
         .from("estate_employee_family_members")
-        .insert(familyPayload);
+        .delete()
+        .eq("employee_id", employeeId);
 
-      if (familyError) {
-        setSaving(false);
-        flash(`Saved employee, but family sync failed: ${familyError.message}`);
+      if (deleteFamilyError) {
+        flash(`Saved employee, but family sync failed: ${deleteFamilyError.message}`);
         return null;
       }
-    }
 
-    setSelectedId(employeeId);
-    setPhoto(photoPath ? signedStorageUrl("employee-center", photoPath) : photoToSave || "");
-    setPhotoFile(null);
-    await loadEmployees();
-    setSaving(false);
-    if (showMessage) flash("Employee saved to registry");
-    return employeeId;
+      const familyPayload = family
+        .map((row, index) => ({
+          employee_id: employeeId,
+          sort_order: index + 1,
+          name: toNullable(row.name),
+          relationship: toNullable(row.relationship),
+          age: toNullableNumber(row.age),
+          aadhaar_number: toNullable(row.aadhaar),
+        }))
+        .filter((row) => row.name || row.relationship || row.age !== null || row.aadhaar_number);
+
+      if (familyPayload.length) {
+        const { error: familyError } = await supabase
+          .from("estate_employee_family_members")
+          .insert(familyPayload);
+
+        if (familyError) {
+          flash(`Saved employee, but family sync failed: ${familyError.message}`);
+          return null;
+        }
+      }
+
+      setPhoto(photoPath ? signedStorageUrl("employee-center", photoPath) : photo);
+      setPhotoFile(null);
+      setReview(null);
+      setReviewConfirmed(false);
+      setReviewSaved(false);
+      await loadEmployees();
+      if (showMessage) flash(review ? "Reviewed details and original form saved" : "Employee saved to registry");
+      return employeeId;
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Could not save employee");
+      return null;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const uploadFilledForm = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
+    if (!file || readingForm || saving || review) return;
 
-    if (!file) return;
+    const name = file.name.toLowerCase();
+    const kind = file.type === "text/html" || /\.html?$/.test(name)
+      ? "html"
+      : file.type === "application/pdf" || name.endsWith(".pdf")
+        ? "pdf"
+        : "image";
+    const employeeId = selectedId ?? crypto.randomUUID();
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
-    setUploadingForm(true);
-    let formForSave = form;
-    let familyForSave = family;
-    let photoForSave = photo;
-    let populatedFromFile = false;
-    let importMessage = "";
+    setReadingForm(true);
+    flash("Reading filled form…");
+    try {
+      const imported = kind === "html"
+        ? parseFilledHtml(await file.text())
+        : applyParsedEmployeeForm(form, await parseEmployeeFormWithAi(file));
 
-    if (file.type === "text/html" || file.name.toLowerCase().endsWith(".html") || file.name.toLowerCase().endsWith(".htm")) {
-      const html = await file.text();
-      const parsed = parseFilledHtml(html);
-      formForSave = parsed.form;
-      familyForSave = parsed.family;
-      photoForSave = parsed.photo || photo;
-      setForm(parsed.form);
-      setFamily(parsed.family);
-      if (parsed.photo) {
-        setPhoto(parsed.photo);
+      setReview({
+        file,
+        kind,
+        employeeId,
+        path: `${employeeId}/filled-forms/${crypto.randomUUID()}-${safeName}`,
+        previous: { form, family, photo, photoFile },
+      });
+      setReviewConfirmed(false);
+      setForm(imported.form);
+      if (imported.family) setFamily(imported.family);
+      if ("photo" in imported && typeof imported.photo === "string" && imported.photo) {
+        setPhoto(imported.photo);
         setPhotoFile(null);
       }
-      populatedFromFile = true;
-      importMessage = "Filled form imported and uploaded";
-    } else if (file.type === "application/pdf" || file.type.startsWith("image/") || file.name.toLowerCase().endsWith(".pdf")) {
-      try {
-        flash("Reading employee form with AI...");
-        const parsed = await parseEmployeeFormWithAi(file);
-        const applied = applyParsedEmployeeForm(form, parsed);
-        formForSave = applied.form;
-        familyForSave = applied.family ?? family;
-        setForm(applied.form);
-        if (applied.family) setFamily(applied.family);
-        populatedFromFile = true;
-        importMessage = "Employee form imported and uploaded";
-      } catch (error) {
-        setUploadingForm(false);
-        flash(error instanceof Error ? error.message : "Could not read employee form");
-        return;
-      }
+      flash("Check the copied details against the original before saving.");
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Could not read employee form");
+    } finally {
+      setReadingForm(false);
     }
+  };
 
-    let employeeId = selectedId;
-    if (!employeeId || populatedFromFile) {
-      const savedId = await saveEmployee(false, formForSave, familyForSave, photoForSave);
-      if (!savedId) {
-        setUploadingForm(false);
-        return;
-      }
-      employeeId = savedId;
-    }
-
-    if (!employeeId) {
-      setUploadingForm(false);
-      flash("Save or select an employee before uploading the filled form");
-      return;
-    }
-
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `${employeeId}/filled-forms/${Date.now()}-${safeName}`;
-    const { error: uploadError } = await supabase.storage
-      .from("employee-center")
-      .upload(path, file, { upsert: true });
-
-    if (uploadError) {
-      setUploadingForm(false);
-      flash(`Filled form upload failed: ${uploadError.message}`);
-      return;
-    }
-
-    const { error: updateError } = await supabase
-      .from("estate_employees")
-      .update({
-        application_form_path: path,
-        application_form_public_url: signedStorageUrl("employee-center", path),
-        application_form_file_name: file.name,
-        application_form_uploaded_at: new Date().toISOString(),
-      })
-      .eq("id", employeeId);
-
-    if (updateError) {
-      setUploadingForm(false);
-      flash(`Uploaded file, but registry update failed: ${updateError.message}`);
-      return;
-    }
-
-    await loadEmployees();
-    setUploadingForm(false);
-    flash(populatedFromFile ? importMessage : "Filled form uploaded");
+  const cancelReview = () => {
+    if (!review || saving) return;
+    if (reviewSaved) return;
+    const previous = review.previous;
+    setForm(previous.form);
+    setFamily(previous.family);
+    setPhoto(previous.photo);
+    setPhotoFile(previous.photoFile);
+    setReview(null);
+    setReviewConfirmed(false);
+    flash("Form review canceled");
   };
 
   const openDocumentUpload = (documentType: EmployeeDocumentType) => {
@@ -1548,8 +1576,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
 
   return (
     <div className={css.page}>
-      <div className={css.registryLayout}>
-        <aside className={css.registryPanel}>
+      <div className={review ? css.registryReviewLayout : css.registryLayout}>
+        <aside className={css.registryPanel} hidden={Boolean(review)} inert={readingForm || Boolean(review) || saving}>
           <div className={css.registryHead}>
             <div>
               <div className={css.registryEyebrow}>Muster Roll</div>
@@ -1606,7 +1634,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           </div>
         </aside>
 
-        <div className={css.shell}>
+        <div className={review ? `${css.shell} ${css.reviewShell}` : css.shell}>
         <header className={css.letterhead}>
           <div className={css.logoMark}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1622,7 +1650,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           </div>
         </header>
 
-        <div className={css.toolbar}>
+        <div className={css.toolbar} hidden={Boolean(review)} inert={readingForm || Boolean(review)} aria-busy={readingForm}>
           <button type="button" className={`${css.btn} ${css.btnPrimary}`} onClick={() => void saveEmployee()} disabled={saving}>
             {saving ? <Loader2 size={15} className={css.spin} /> : <Save size={15} />}
             {selectedId ? "Update registry" : "Save to registry"}
@@ -1644,10 +1672,10 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             type="button"
             className={css.btn}
             onClick={() => filledFormInputRef.current?.click()}
-            disabled={saving || uploadingForm}
+            disabled={saving || readingForm || uploadingDocumentType !== null || savingDocumentNote}
           >
-            {uploadingForm ? <Loader2 size={15} className={css.spin} /> : <Upload size={15} />}
-            Upload filled form
+            {readingForm ? <Loader2 size={15} className={css.spin} /> : <Upload size={15} />}
+            {readingForm ? "Reading filled form…" : "Upload filled form"}
           </button>
           {selectedEmployee?.application_form_path && (
             <a
@@ -1684,10 +1712,10 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               </button>
             ))}
           </div>
-          <span className={css.status}>{status}</span>
+          <span className={css.status} role="status">{status}</span>
         </div>
 
-        <section className={css.documentPanel}>
+        <section className={css.documentPanel} hidden={Boolean(review)} inert={readingForm || Boolean(review)}>
           <input
             ref={documentInputRef}
             type="file"
@@ -1809,7 +1837,48 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           </div>
         </section>
 
-        <form className={css.content} onSubmit={(event) => event.preventDefault()}>
+        {review && (
+          <section className={css.reviewHeader} aria-labelledby="review-title">
+            <h2 id="review-title" ref={reviewHeading} tabIndex={-1}>Review uploaded form</h2>
+            <p>{selectedEmployee ? <>Updating <strong>{selectedEmployee.full_name}</strong>.</> : "Creating a new applicant."}</p>
+            <p>Check the copied details against the original, especially the father’s / husband’s name and both addresses. You can type or paste Tamil corrections directly.</p>
+            <div className={css.reviewActions}>
+              <label className={css.reviewCheck}>
+                <input type="checkbox" checked={reviewConfirmed} disabled={saving}
+                  onChange={(event) => setReviewConfirmed(event.target.checked)} />
+                I’ve checked the copied details against the original.
+              </label>
+              <button type="button" className="msp-action-button" onClick={() => void saveEmployee()} disabled={saving || !reviewConfirmed}>
+                {saving ? <Loader2 size={15} className={css.spin} /> : <Save size={15} />}
+                Save to registry
+              </button>
+              <button type="button" className="msp-action-button msp-action-button--secondary" disabled={saving || reviewSaved} onClick={cancelReview}>Cancel review</button>
+            </div>
+            <p className={css.reviewStatus} role="status">{status}</p>
+          </section>
+        )}
+
+        <div className={review ? css.reviewLayout : undefined}>
+          {review && (
+            <aside className={css.reviewOriginal} aria-label="Original uploaded form">
+              <h3>Original form</h3>
+              <a ref={originalFormLink} className={css.uploadedFormLink}
+                target="_blank" rel="noopener noreferrer"
+                download={review.kind === "html" ? review.file.name : undefined}>
+                <ExternalLink size={14} /> {review.kind === "html" ? "Download original" : "Open original in a new tab"}
+              </a>
+              <p className={css.reviewFileName}>{review.file.name}</p>
+              {review.kind === "pdf" && <iframe ref={originalFormFrame} title="Original employee application PDF" />}
+              {review.kind === "image" && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img ref={originalFormImage} alt="Original employee application" />
+              )}
+            </aside>
+          )}
+        <form className={review ? `${css.content} ${css.reviewFields}` : css.content} inert={readingForm || (Boolean(review) && saving)}
+          onChangeCapture={() => { if (review) setReviewConfirmed(false); }}
+          onSubmit={(event) => event.preventDefault()}>
+          {review && <h3 className={css.reviewFieldsHeading}>Copied details</h3>}
           <section className={css.block}>
             <div className={css.blockHead}>
               <span className={css.blockNum}>1</span>
@@ -1822,15 +1891,15 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                 <div className={css.grid}>
                   <div className={css.field}>
                     <FieldLabel en="Estate Name" ta="தோட்டத்தின் பெயர்" />
-                    <TamilTextInput className={css.input} value={form.estateName} onValueChange={(value) => update("estateName", value)} />
+                    <TamilTextInput transliterate={!review} className={css.input} value={form.estateName} onValueChange={(value) => update("estateName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Full Name (as per Aadhaar)" ta="முழு பெயர் (ஆதார் அட்டையின்படி)" />
-                    <TamilTextInput className={css.input} value={form.fullName} onValueChange={(value) => update("fullName", value)} />
+                    <TamilTextInput transliterate={!review} className={css.input} value={form.fullName} onValueChange={(value) => update("fullName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Father's / Husband's Name" ta="தகப்பனார் / கணவர் பெயர்" />
-                    <TamilTextInput className={css.input} value={form.parentSpouseName} onValueChange={(value) => update("parentSpouseName", value)} />
+                    <TamilTextInput transliterate={!review} className={review ? `${css.input} ${css.reviewCheckField}` : css.input} value={form.parentSpouseName} onValueChange={(value) => update("parentSpouseName", value)} />
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Date of Birth" ta="பிறந்த தேதி" />
@@ -1883,7 +1952,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   </div>
                   <div className={css.field}>
                     <FieldLabel en="Reference" ta="பரிந்துரைப்பவர்" />
-                    <TamilTextInput className={css.input} value={form.reference} onValueChange={(value) => update("reference", value)} />
+                    <TamilTextInput transliterate={!review} className={css.input} value={form.reference} onValueChange={(value) => update("reference", value)} />
                   </div>
                 </div>
               </div>
@@ -1913,11 +1982,11 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             <div className={css.grid} style={{ marginTop: 16 }}>
               <div className={`${css.field} ${css.span2}`}>
                 <FieldLabel en="Permanent Address" ta="நிரந்தர முகவரி" />
-                <TamilTextarea className={css.textarea} value={form.permAddress} onValueChange={(value) => update("permAddress", value)} />
+                <TamilTextarea transliterate={!review} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.permAddress} onValueChange={(value) => update("permAddress", value)} />
               </div>
               <div className={`${css.field} ${css.span2}`}>
                 <FieldLabel en="Current Address" ta="தற்போதைய முகவரி" />
-                <TamilTextarea className={css.textarea} value={form.currAddress} onValueChange={(value) => update("currAddress", value)} />
+                <TamilTextarea transliterate={!review} className={review ? `${css.textarea} ${css.reviewCheckField}` : css.textarea} value={form.currAddress} onValueChange={(value) => update("currAddress", value)} />
               </div>
             </div>
 
@@ -1941,8 +2010,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   {family.map((row, index) => (
                     <tr key={row.id}>
                       <td>{index + 1}</td>
-                      <td><TamilTextInput className={css.familyInput} value={row.name} onValueChange={(value) => updateFamily(row.id, "name", value)} /></td>
-                      <td><TamilTextInput className={css.familyInput} value={row.relationship} onValueChange={(value) => updateFamily(row.id, "relationship", value)} /></td>
+                      <td><TamilTextInput transliterate={!review} className={css.familyInput} value={row.name} onValueChange={(value) => updateFamily(row.id, "name", value)} /></td>
+                      <td><TamilTextInput transliterate={!review} className={css.familyInput} value={row.relationship} onValueChange={(value) => updateFamily(row.id, "relationship", value)} /></td>
                       <td><input className={css.familyInput} value={row.age} onChange={(e) => updateFamily(row.id, "age", e.target.value)} /></td>
                       <td><input className={css.familyInput} value={row.aadhaar} onChange={(e) => updateFamily(row.id, "aadhaar", e.target.value)} /></td>
                       <td className={css.removeCell}>
@@ -1955,7 +2024,10 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                 </tbody>
               </table>
             </div>
-            <button type="button" className={`${css.btn} ${css.addRow}`} onClick={() => setFamily((rows) => [...rows, blankFamily(nextFamilyId)])}>
+            <button type="button" className={`${css.btn} ${css.addRow}`} onClick={() => {
+              if (review) setReviewConfirmed(false);
+              setFamily((rows) => [...rows, blankFamily(nextFamilyId)]);
+            }}>
               <Plus size={15} /> Add family member <span className={css.tamil}>| உறுப்பினரைச் சேர்க்க</span>
             </button>
           </section>
@@ -1969,9 +2041,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             <div className={`${css.grid} ${css.cols3}`}>
               <div className={css.field}><FieldLabel en="Employee ID / Code" ta="பணியாளர் எண்" /><input className={css.input} placeholder="MSP / SE / HR / ____" value={form.empId} onChange={(e) => update("empId", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="Date of Joining" ta="பணியில் சேர்ந்த தேதி" /><DateInput type="date" className={css.input} value={form.doj} onChange={(e) => update("doj", e.target.value)} /></div>
-              <div className={css.field}><FieldLabel en="Job Role / Designation" ta="பணி பதவி" /><TamilTextInput className={css.input} placeholder="e.g. Field Worker, Harvester" value={form.jobRole} onValueChange={(value) => update("jobRole", value)} /></div>
-              <div className={css.field}><FieldLabel en="Section / Division" ta="பிரிவு" /><TamilTextInput className={css.input} value={form.section} onValueChange={(value) => update("section", value)} /></div>
-              <div className={css.field}><FieldLabel en="Daily Wage / Salary" ta="தினசரி கூலி / சம்பளம்" /><TamilTextInput className={css.input} value={form.wage} onValueChange={(value) => update("wage", value)} /></div>
+              <div className={css.field}><FieldLabel en="Job Role / Designation" ta="பணி பதவி" /><TamilTextInput transliterate={!review} className={css.input} placeholder="e.g. Field Worker, Harvester" value={form.jobRole} onValueChange={(value) => update("jobRole", value)} /></div>
+              <div className={css.field}><FieldLabel en="Section / Division" ta="பிரிவு" /><TamilTextInput transliterate={!review} className={css.input} value={form.section} onValueChange={(value) => update("section", value)} /></div>
+              <div className={css.field}><FieldLabel en="Daily Wage / Salary" ta="தினசரி கூலி / சம்பளம்" /><TamilTextInput transliterate={!review} className={css.input} value={form.wage} onValueChange={(value) => update("wage", value)} /></div>
               <div className={css.field}>
                 <FieldLabel en="Payment Mode" ta="சம்பளம் வழங்கும் முறை" />
                 <div className={css.radioRow}>
@@ -1988,8 +2060,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               </div>
               <div className={css.field}><FieldLabel en="Bank Account Number" ta="வங்கி கணக்கு எண்" /><input className={css.input} value={form.bankAcc} onChange={(e) => update("bankAcc", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="IFSC Code" ta="IFSC குறியீடு" /><input className={css.input} value={form.ifsc} onChange={(e) => update("ifsc", e.target.value)} /></div>
-              <div className={css.field}><FieldLabel en="Previous Experience (Years)" ta="முன் அனுபவம் (ஆண்டுகள்)" /><TamilTextInput className={css.input} value={form.experience} onValueChange={(value) => update("experience", value)} /></div>
-              <div className={css.field}><FieldLabel en="Education Level" ta="கல்வித் தகுதி" /><TamilTextInput className={css.input} value={form.education} onValueChange={(value) => update("education", value)} /></div>
+              <div className={css.field}><FieldLabel en="Previous Experience (Years)" ta="முன் அனுபவம் (ஆண்டுகள்)" /><TamilTextInput transliterate={!review} className={css.input} value={form.experience} onValueChange={(value) => update("experience", value)} /></div>
+              <div className={css.field}><FieldLabel en="Education Level" ta="கல்வித் தகுதி" /><TamilTextInput transliterate={!review} className={css.input} value={form.education} onValueChange={(value) => update("education", value)} /></div>
               <div className={css.field}><FieldLabel en="EPF/PF UAN / Member ID" ta="EPF/PF UAN எண்" /><input className={css.input} value={form.epf} onChange={(e) => update("epf", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="ESI Number (if applicable)" ta="ESI எண் (இருந்தால்)" /><input className={css.input} value={form.esi} onChange={(e) => update("esi", e.target.value)} /></div>
             </div>
@@ -2002,7 +2074,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <span className={`${css.blockTitleTa} ${css.tamil}`}>இதர தகவல்கள்</span>
             </div>
             <div className={`${css.grid} ${css.cols3}`}>
-              <div className={css.field}><FieldLabel en="Emergency Contact Name & Relation" ta="அவசரகால தொடர்பு பெயர் & உறவுமுறை" /><TamilTextInput className={css.input} value={form.emName} onValueChange={(value) => update("emName", value)} /></div>
+              <div className={css.field}><FieldLabel en="Emergency Contact Name & Relation" ta="அவசரகால தொடர்பு பெயர் & உறவுமுறை" /><TamilTextInput transliterate={!review} className={css.input} value={form.emName} onValueChange={(value) => update("emName", value)} /></div>
               <div className={css.field}><FieldLabel en="Emergency Contact Number" ta="அவசரகால தொடர்பு எண்" /><input type="tel" className={css.input} value={form.emNumber} onChange={(e) => update("emNumber", e.target.value)} /></div>
               <div className={css.field}>
                 <FieldLabel en="Blood Group" ta="இரத்த வகை" />
@@ -2011,9 +2083,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                   {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => <option key={group}>{group}</option>)}
                 </select>
               </div>
-              <div className={`${css.field} ${css.span3}`}><FieldLabel en="Medical Conditions / Allergies" ta="மருத்துவப் பிரச்சினைகள் / ஒவ்வாமை" /><TamilTextarea className={css.textarea} value={form.medical} onValueChange={(value) => update("medical", value)} /></div>
-              <div className={css.field}><FieldLabel en="Nominee Name (for benefits)" ta="வாரிசுதாரர் பெயர்" /><TamilTextInput className={css.input} value={form.nomineeName} onValueChange={(value) => update("nomineeName", value)} /></div>
-              <div className={css.field}><FieldLabel en="Relation" ta="உறவுமுறை" /><TamilTextInput className={css.input} value={form.nomineeRel} onValueChange={(value) => update("nomineeRel", value)} /></div>
+              <div className={`${css.field} ${css.span3}`}><FieldLabel en="Medical Conditions / Allergies" ta="மருத்துவப் பிரச்சினைகள் / ஒவ்வாமை" /><TamilTextarea transliterate={!review} className={css.textarea} value={form.medical} onValueChange={(value) => update("medical", value)} /></div>
+              <div className={css.field}><FieldLabel en="Nominee Name (for benefits)" ta="வாரிசுதாரர் பெயர்" /><TamilTextInput transliterate={!review} className={css.input} value={form.nomineeName} onValueChange={(value) => update("nomineeName", value)} /></div>
+              <div className={css.field}><FieldLabel en="Relation" ta="உறவுமுறை" /><TamilTextInput transliterate={!review} className={css.input} value={form.nomineeRel} onValueChange={(value) => update("nomineeRel", value)} /></div>
             </div>
           </section>
 
@@ -2044,6 +2116,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             </div>
           </section>
         </form>
+        </div>
 
         <footer className={css.note}>
           This form can be filled, saved, re-opened and edited any number of times - nothing is lost.{" "}
