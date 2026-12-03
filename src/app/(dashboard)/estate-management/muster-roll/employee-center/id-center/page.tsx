@@ -627,6 +627,7 @@ export default function EmployeeIdCenterPage() {
           "id, full_name, employee_code, estate_name, status, job_role, section_division, mobile_number, blood_group, current_address, permanent_address, photo_public_url"
         )
         .eq("id", employeeId)
+        .is("merged_into", null)
         .single()
         .then(({ data, error }) => {
           if (cancelled) return;

@@ -10,6 +10,8 @@ import { supabase } from "@/lib/supabase";
 import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
 import css from "./employee-center.module.css";
+import { AadhaarDuplicateWarning, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
+import type { AadhaarMatch } from "./identity-review";
 
 type AppUser = { id: string; name: string; role: string; estate: string | null };
 
@@ -293,7 +295,7 @@ const payloadFromForm = (form: FormState, photoUrl: string | null, photoPath: st
   age: toNullableNumber(form.age),
   gender: toNullable(form.gender),
   marital_status: toNullable(form.maritalStatus),
-  aadhaar_number: toNullable(form.aadhaar),
+  aadhaar_number: toNullable(normalizeAadhaar(form.aadhaar)),
   pan_number: toNullable(form.pan),
   mobile_number: toNullable(form.mobile),
   alternate_contact: toNullable(form.altContact),
@@ -1042,6 +1044,8 @@ export default function EmployeeCenterPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [aadhaarMatches, setAadhaarMatches] = useState<AadhaarMatch[]>([]);
+  const identityRequest = useRef<{ target: string; id: string } | null>(null);
   const [readingForm, setReadingForm] = useState(false);
   const [review, setReview] = useState<FilledFormReview | null>(null);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
@@ -1104,6 +1108,7 @@ export default function EmployeeCenterPage() {
   );
 
   const isAdmin = currentUser?.role === "admin";
+  const canReviewIdentity = isAdmin || currentUser?.role === "hr";
 
   const filteredEmployees = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -1134,6 +1139,7 @@ export default function EmployeeCenterPage() {
         estate_employee_documents (*),
         estate_employee_document_notes (*)
       `)
+      .is("merged_into", null)
       .order("updated_at", { ascending: false });
 
     if (result.error && missingRelation(result.error.message, "estate_employee_document_notes")) {
@@ -1144,6 +1150,7 @@ export default function EmployeeCenterPage() {
           estate_employee_family_members (*),
           estate_employee_documents (*)
         `)
+        .is("merged_into", null)
         .order("updated_at", { ascending: false });
     }
 
@@ -1154,6 +1161,7 @@ export default function EmployeeCenterPage() {
           *,
           estate_employee_family_members (*)
         `)
+        .is("merged_into", null)
         .order("updated_at", { ascending: false });
     }
 
@@ -1188,6 +1196,10 @@ export default function EmployeeCenterPage() {
   }, [loadEmployees]);
 
   const update = (key: keyof FormState, value: string) => {
+    if (key === "aadhaar") {
+      setAadhaarMatches([]);
+      identityRequest.current = null;
+    }
     if (review) setReviewConfirmed(false);
     setForm((current) => ({ ...current, [key]: value }));
   };
@@ -1217,6 +1229,8 @@ export default function EmployeeCenterPage() {
   };
 
   const startNew = () => {
+    setAadhaarMatches([]);
+    identityRequest.current = null;
     setForm(initialForm);
     setFamily([blankFamily(1)]);
     setSelectedId(null);
@@ -1232,6 +1246,8 @@ export default function EmployeeCenterPage() {
   };
 
   const selectEmployee = (employee: EmployeeRow) => {
+    setAadhaarMatches([]);
+    identityRequest.current = null;
     setSelectedId(employee.id);
     setForm(formFromEmployee(employee));
     const familyRows = employee.estate_employee_family_members ?? [];
@@ -1251,6 +1267,60 @@ export default function EmployeeCenterPage() {
     flash(`Loaded ${employee.full_name}`);
   };
 
+  const identityDraft = {
+    full_name: form.fullName,
+    estate_name: form.estateName,
+    parent_spouse_name: form.parentSpouseName,
+    mobile_number: form.mobile,
+    permanent_address: form.permAddress,
+    current_address: form.currAddress,
+    job_role: form.jobRole,
+    section_division: form.section,
+  };
+
+  const findAadhaarMatches = async () => {
+    const { data, error } = await supabase.rpc("find_employee_aadhaar_match", {
+      p_aadhaar: normalizeAadhaar(form.aadhaar),
+      p_current: selectedId ?? review?.employeeId ?? null,
+    });
+    if (error) throw new Error(error.message);
+    const matches = (data ?? []) as AadhaarMatch[];
+    setAadhaarMatches(matches);
+    return matches;
+  };
+
+  const sendIdentityReview = async (match: AadhaarMatch) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (identityRequest.current?.target !== match.id) {
+        identityRequest.current = { target: match.id, id: crypto.randomUUID() };
+      }
+      const requestId = identityRequest.current.id;
+      let path: string | null = null;
+      if (review) {
+        path = `identity-reviews/${requestId}/${review.file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+        const { error } = await supabase.storage.from("employee-center").upload(path, review.file, { upsert: false });
+        if (error && (!("statusCode" in error) || String(error.statusCode) !== "409")) throw new Error(error.message);
+      }
+      const { error } = await supabase.rpc("request_employee_identity_review", {
+        p_request: requestId,
+        p_target: match.id,
+        p_aadhaar: normalizeAadhaar(form.aadhaar),
+        p_draft: identityDraft,
+        p_file_name: review?.file.name ?? null,
+        p_file_path: path,
+      });
+      if (error) throw new Error(error.message);
+      setAadhaarMatches([]);
+      flash("Sent to HR for review. Your draft is still open.");
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Could not send the match to HR.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveEmployee = async (showMessage = true): Promise<string | null> => {
     if (saving || readingForm) return null;
     if (review && !reviewConfirmed) {
@@ -1262,8 +1332,16 @@ export default function EmployeeCenterPage() {
       return null;
     }
 
+    const aadhaar = normalizeAadhaar(form.aadhaar);
+    const existingAadhaar = normalizeAadhaar(selectedEmployee?.aadhaar_number ?? "");
+    if (aadhaar && aadhaar !== existingAadhaar && !/^\d{12}$/.test(aadhaar)) {
+      flash("Enter all 12 digits of the Aadhaar number.");
+      return null;
+    }
+
     setSaving(true);
     try {
+      if (/^\d{12}$/.test(aadhaar) && (await findAadhaarMatches()).length) return null;
       let attachment = {};
       if (review) {
         const { error } = await supabase.storage
@@ -1323,6 +1401,10 @@ export default function EmployeeCenterPage() {
               .single();
 
       if (error) {
+        if (error.code === "23505" && error.message === "aadhaar_employee_duplicate") {
+          if (!(await findAadhaarMatches()).length) flash("This Aadhaar is already in use. Check the number and try again.");
+          return null;
+        }
         flash(`Save failed: ${error.message}`);
         return null;
       }
@@ -1400,6 +1482,8 @@ export default function EmployeeCenterPage() {
         : applyParsedEmployeeForm(form, await parseEmployeeFormWithAi(file));
 
       setBamini(false);
+      setAadhaarMatches([]);
+      identityRequest.current = null;
       setReview({
         file,
         kind,
@@ -1423,8 +1507,9 @@ export default function EmployeeCenterPage() {
   };
 
   const cancelReview = () => {
-    if (!review || saving) return;
-    if (reviewSaved) return;
+    if (!review || saving || reviewSaved) return;
+    setAadhaarMatches([]);
+    identityRequest.current = null;
     const previous = review.previous;
     setForm(previous.form);
     setFamily(previous.family);
@@ -1985,6 +2070,19 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             </div>
           </div>
         </section>
+
+        {canReviewIdentity && !review && !selectedId && !form.fullName.trim() && (
+          <HrIdentityReviews employees={employees} onRecordsChanged={loadEmployees} />
+        )}
+
+        {aadhaarMatches.length > 0 && <AadhaarDuplicateWarning
+          matches={aadhaarMatches}
+          busy={saving}
+          draft={identityDraft}
+          employees={employees}
+          onRequest={sendIdentityReview}
+          onDismiss={() => setAadhaarMatches([])}
+        />}
 
         {review && (
           <section className={css.reviewHeader} aria-labelledby="review-title">

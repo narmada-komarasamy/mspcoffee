@@ -1194,3 +1194,65 @@
     grid-template-columns: 1fr;
   }
 }
+
+.identityPanel {
+  margin: 16px clamp(16px, 3vw, 32px);
+  padding: 16px;
+  border: 1px solid #caac6f;
+  border-radius: 6px;
+  background-color: #fffdf5;
+  color: #354239;
+}
+
+.identityPanel h2,
+.identityPanel summary {
+  font-size: 1rem;
+  font-weight: 750;
+}
+
+.identityPanel summary {
+  cursor: pointer;
+}
+
+.identityPanel p {
+  margin-block: 5px;
+}
+
+.identityCard {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid #e2dbc2;
+  border-radius: 6px;
+}
+
+.identityCompare {
+  overflow-x: auto;
+  margin-block: 8px;
+}
+
+.identityCompare th,
+.identityCompare td {
+  padding: 6px 8px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.identitySelectors {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.identitySelectors select {
+  display: block;
+}
+
+.identityCard > button {
+  margin-top: 8px;
+}
+
+@media print {
+  .identityPanel {
+    display: none;
+  }
+}
