@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { baminiKey, legacyBaminiToTamil } = require("../src/lib/bamini-tamil.ts");
+const { baminiKey, baminiTextInsertion, legacyBaminiToTamil } = require("../src/lib/bamini-tamil.ts");
 
 function typeBamini(keys) {
   let text = "";
@@ -33,4 +33,22 @@ test("explicit Word conversion handles Bamini names, addresses, punctuation, and
   );
   assert.equal(legacyBaminiToTamil("G+kp"), "பூமி");
   assert.equal(legacyBaminiToTamil("ஏற்காடு 636601"), "ஏற்காடு 636601");
+});
+
+test("text input without keydown converts only newly typed content and keeps the caret", () => {
+  assert.deepEqual(
+    baminiTextInsertion("A. jkpo; 600001", 8, "insertText", "jkpo;", ""),
+    { value: "A. தமிழ் 600001", caret: 8, prefix: "" },
+  );
+  const pending = baminiTextInsertion("n", 1, "insertText", "n", "");
+  assert.deepEqual(pending, { value: "", caret: 0, prefix: "n" });
+  assert.deepEqual(
+    baminiTextInsertion("f", 1, "insertText", "f", pending.prefix),
+    { value: "கெ", caret: 2, prefix: "" },
+  );
+  assert.equal(baminiTextInsertion("English", 7, "insertFromPaste", "English", ""), null);
+  assert.deepEqual(
+    baminiTextInsertion("தமிழ்", 5, "insertText", "தமிழ்", ""),
+    { value: "தமிழ்", caret: 5, prefix: "" },
+  );
 });

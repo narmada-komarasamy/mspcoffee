@@ -98,3 +98,27 @@ export function legacyBaminiToTamil(value: string) {
   }
   return result + prefix;
 }
+
+// Mobile and virtual keyboards can commit text without a printable keydown.
+// Work only on the inserted text so moving the caret or pasting remains safe.
+export function baminiTextInsertion(
+  value: string,
+  caret: number | null,
+  inputType: string | undefined,
+  data: string | null | undefined,
+  prefix: string,
+) {
+  if (inputType !== "insertText" || !data || caret === null || caret < data.length) return null;
+
+  const start = caret - data.length;
+  if (value.slice(start, caret) !== data) return null;
+
+  let before = value.slice(0, start);
+  for (const key of data) {
+    const edit = baminiKey(before, key, prefix);
+    if (edit?.remove) before = before.slice(0, -edit.remove);
+    before += edit?.insert ?? key;
+    prefix = edit?.prefix ?? "";
+  }
+  return { value: before + value.slice(caret), caret: before.length, prefix };
+}

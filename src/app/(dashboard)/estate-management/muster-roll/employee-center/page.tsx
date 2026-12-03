@@ -7,7 +7,7 @@ import { ChangeEvent, InputHTMLAttributes, KeyboardEvent, TextareaHTMLAttributes
 import { useRouter } from "next/navigation";
 import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save, Search, Trash2, Upload, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { baminiKey, legacyBaminiToTamil } from "@/lib/bamini-tamil";
+import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
 import css from "./employee-center.module.css";
 
@@ -772,7 +772,8 @@ function useBaminiInput(
       clear();
       return;
     }
-    if (event.key === "Shift") return;
+    // Virtual keyboards can emit Unidentified or Process before the input event.
+    if (["Shift", "Unidentified", "Process"].includes(event.key)) return;
     if (event.key === "Backspace" && prefix.current) {
       event.preventDefault();
       clear();
@@ -797,7 +798,26 @@ function useBaminiInput(
     onValueChange(input.value);
   };
 
-  return { clear, onKeyDown };
+  const applyText = (
+    input: HTMLInputElement | HTMLTextAreaElement,
+    inputType: string | undefined,
+    data: string | null | undefined,
+  ) => {
+    const insertion = enabled
+      ? baminiTextInsertion(input.value, input.selectionStart, inputType, data, prefix.current)
+      : null;
+    prefix.current = insertion?.prefix ?? "";
+    if (!insertion) return false;
+
+    if (input.value !== insertion.value) {
+      input.value = insertion.value;
+      input.setSelectionRange(insertion.caret, insertion.caret);
+    }
+    onValueChange(input.value);
+    return true;
+  };
+
+  return { applyText, clear, onKeyDown };
 }
 
 function BaminiPaste({ disabled }: { disabled: boolean }) {
@@ -861,6 +881,7 @@ function TamilTextInput({ value, onValueChange, transliterate = true, bamini = f
       lang="ta-IN"
       inputMode={props.inputMode ?? "text"}
       autoCorrect={props.autoCorrect ?? (bamini ? "off" : "on")}
+      autoCapitalize={props.autoCapitalize ?? (bamini ? "none" : undefined)}
       spellCheck={props.spellCheck ?? !bamini}
       defaultValue={value}
       onKeyDown={(event) => {
@@ -871,6 +892,10 @@ function TamilTextInput({ value, onValueChange, transliterate = true, bamini = f
         baminiInput.clear();
         props.onPointerDown?.(event);
       }}
+      onPaste={(event) => {
+        baminiInput.clear();
+        props.onPaste?.(event);
+      }}
       onCompositionStart={(event) => {
         baminiInput.clear();
         composingRef.current = true;
@@ -878,13 +903,18 @@ function TamilTextInput({ value, onValueChange, transliterate = true, bamini = f
       }}
       onCompositionEnd={(event) => {
         composingRef.current = false;
-        const nextValue = transliterate ? transliterateRomanTamil(event.currentTarget.value) : event.currentTarget.value;
-        event.currentTarget.value = nextValue;
-        onValueChange(nextValue);
+        // Some onscreen keyboards compose Latin text even with autocorrect disabled.
+        if (!baminiInput.applyText(event.currentTarget, "insertText", event.data)) {
+          const nextValue = transliterate ? transliterateRomanTamil(event.currentTarget.value) : event.currentTarget.value;
+          event.currentTarget.value = nextValue;
+          onValueChange(nextValue);
+        }
         props.onCompositionEnd?.(event);
       }}
       onChange={(event) => {
-        baminiInput.clear();
+        const nativeEvent = event.nativeEvent as InputEvent;
+        if (composingRef.current || nativeEvent.isComposing) return;
+        if (baminiInput.applyText(event.currentTarget, nativeEvent.inputType, nativeEvent.data)) return;
         const rawValue = event.target.value;
         const nextValue = transliterate ? transliterateRomanTamil(rawValue) : rawValue;
         if (nextValue !== rawValue) {
@@ -893,7 +923,7 @@ function TamilTextInput({ value, onValueChange, transliterate = true, bamini = f
           const nextCaret = transliterateRomanTamil(rawValue.slice(0, caret)).length;
           window.requestAnimationFrame(() => event.target.setSelectionRange(nextCaret, nextCaret));
         }
-        if (!composingRef.current) onValueChange(nextValue);
+        onValueChange(nextValue);
       }}
       onBlur={(event) => {
         baminiInput.clear();
@@ -932,6 +962,7 @@ function TamilTextarea({ value, onValueChange, transliterate = true, bamini = fa
       lang="ta-IN"
       inputMode={props.inputMode ?? "text"}
       autoCorrect={props.autoCorrect ?? (bamini ? "off" : "on")}
+      autoCapitalize={props.autoCapitalize ?? (bamini ? "none" : undefined)}
       spellCheck={props.spellCheck ?? !bamini}
       defaultValue={value}
       onKeyDown={(event) => {
@@ -942,6 +973,10 @@ function TamilTextarea({ value, onValueChange, transliterate = true, bamini = fa
         baminiInput.clear();
         props.onPointerDown?.(event);
       }}
+      onPaste={(event) => {
+        baminiInput.clear();
+        props.onPaste?.(event);
+      }}
       onCompositionStart={(event) => {
         baminiInput.clear();
         composingRef.current = true;
@@ -949,13 +984,18 @@ function TamilTextarea({ value, onValueChange, transliterate = true, bamini = fa
       }}
       onCompositionEnd={(event) => {
         composingRef.current = false;
-        const nextValue = transliterate ? transliterateRomanTamil(event.currentTarget.value) : event.currentTarget.value;
-        event.currentTarget.value = nextValue;
-        onValueChange(nextValue);
+        // Some onscreen keyboards compose Latin text even with autocorrect disabled.
+        if (!baminiInput.applyText(event.currentTarget, "insertText", event.data)) {
+          const nextValue = transliterate ? transliterateRomanTamil(event.currentTarget.value) : event.currentTarget.value;
+          event.currentTarget.value = nextValue;
+          onValueChange(nextValue);
+        }
         props.onCompositionEnd?.(event);
       }}
       onChange={(event) => {
-        baminiInput.clear();
+        const nativeEvent = event.nativeEvent as InputEvent;
+        if (composingRef.current || nativeEvent.isComposing) return;
+        if (baminiInput.applyText(event.currentTarget, nativeEvent.inputType, nativeEvent.data)) return;
         const rawValue = event.target.value;
         const nextValue = transliterate ? transliterateRomanTamil(rawValue) : rawValue;
         if (nextValue !== rawValue) {
@@ -964,7 +1004,7 @@ function TamilTextarea({ value, onValueChange, transliterate = true, bamini = fa
           const nextCaret = transliterateRomanTamil(rawValue.slice(0, caret)).length;
           window.requestAnimationFrame(() => event.target.setSelectionRange(nextCaret, nextCaret));
         }
-        if (!composingRef.current) onValueChange(nextValue);
+        onValueChange(nextValue);
       }}
       onBlur={(event) => {
         baminiInput.clear();
@@ -1958,7 +1998,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                 <option value="standard">Standard Tamil</option>
                 <option value="bamini">Bamini keyboard</option>
               </select>
-              <p>{bamini ? "Use your English (QWERTY) keyboard. The Tamil appears as you type." : "Use your device’s Tamil keyboard or paste Tamil text."}</p>
+              <p>{bamini ? "Use your English (QWERTY) keyboard. Try typing jkpo; to see தமிழ்." : "Use your device’s Tamil keyboard or paste Tamil text."}</p>
             </div>
             <BaminiPaste disabled={saving} />
             <div className={css.reviewActions}>
