@@ -74,6 +74,7 @@ export async function requireApiUser(request: Request, allowedRoles?: string[]) 
 
     return {
       supabase,
+      isPinSession: false,
       user: {
         id: profile.id,
         name: profile.name || authUser.email || 'MSP User',
@@ -103,6 +104,7 @@ export async function requireApiUser(request: Request, allowedRoles?: string[]) 
 
     return {
       supabase,
+      isPinSession: true,
       user: {
         id: user.id,
         name: user.name,

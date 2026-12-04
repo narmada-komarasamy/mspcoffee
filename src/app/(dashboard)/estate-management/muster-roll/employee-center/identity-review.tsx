@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { signedStorageUrl } from "@/lib/storage/urls";
 import css from "./employee-center.module.css";
 
@@ -37,6 +36,18 @@ type ReviewRequest = {
 
 export function normalizeAadhaar(value: string) {
   return value.replace(/[\s-]/g, "");
+}
+
+export async function employeeIdentityRequest<T>(action: string, args: Record<string, unknown> = {}): Promise<T> {
+  const response = await fetch("/api/employee-identity", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, args }),
+  });
+  const data = await response.json().catch(() => null);
+  if (response.status === 401) throw new Error("Your session has expired. Sign in again to use the Aadhaar check.");
+  if (!response.ok) throw new Error(data?.error ?? "Could not complete the Aadhaar check or review.");
+  return data;
 }
 
 export function AadhaarDuplicateWarning({
@@ -183,14 +194,12 @@ export function HrIdentityReviews({ employees, onRecordsChanged }: {
   const [message, setMessage] = useState("");
 
   const refresh = async () => {
-    const [pending, existing] = await Promise.all([
-      supabase.from("estate_employee_identity_reviews")
-        .select("id, target_id, draft, file_name, file_path").is("resolved_at", null).order("requested_at"),
-      supabase.rpc("list_employee_aadhaar_duplicates"),
-    ]);
-    if (pending.error || existing.error) throw new Error(pending.error?.message ?? existing.error?.message);
-    setRequests(pending.data as ReviewRequest[]);
-    setDuplicates(existing.data as AadhaarMatch[]);
+    const { requests, duplicates } = await employeeIdentityRequest<{
+      requests: ReviewRequest[];
+      duplicates: AadhaarMatch[];
+    }>("list");
+    setRequests(requests);
+    setDuplicates(duplicates);
     setLoaded(true);
   };
 
@@ -202,19 +211,17 @@ export function HrIdentityReviews({ employees, onRecordsChanged }: {
     finally { setBusy(false); }
   };
   const resolve = (id: string, fields: MergeField[], dismiss: boolean) => run(async () => {
-    const { error } = await supabase.rpc("resolve_employee_identity_review", {
+    await employeeIdentityRequest("resolve", {
       p_request: id, p_fields: fields, p_dismiss: dismiss,
     });
-    if (error) throw new Error(error.message);
     await onRecordsChanged();
     await refresh();
     setMessage(dismiss ? "Request dismissed." : "Draft merged into the original employee record.");
   });
   const merge = (original: string, duplicate: string, transfer: boolean) => run(async () => {
-    const { error } = await supabase.rpc("merge_employee_aadhaar_records", {
+    await employeeIdentityRequest("merge", {
       p_request: crypto.randomUUID(), p_original: original, p_duplicate: duplicate, p_transfer: transfer,
     });
-    if (error) throw new Error(error.message);
     await onRecordsChanged();
     await refresh();
     setMessage("Records merged. The original employee number was kept.");

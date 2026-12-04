@@ -10,7 +10,7 @@ import { supabase } from "@/lib/supabase";
 import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
 import css from "./employee-center.module.css";
-import { AadhaarDuplicateWarning, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
+import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
 
 type AppUser = { id: string; name: string; role: string; estate: string | null };
@@ -28,6 +28,7 @@ type FilledFormReview = {
   kind: "pdf" | "image" | "html";
   employeeId: string;
   path: string;
+  manualEntryReason?: string;
   previous: { form: FormState; family: FamilyMember[]; photo: string; photoFile: File | null };
 };
 
@@ -578,16 +579,12 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
   return btoa(binary);
 }
 
-async function parseEmployeeFormWithAi(file: File): Promise<ParsedEmployeeForm> {
-  const mediaType = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "");
-  const supported = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
-  if (!supported.includes(mediaType)) {
-    throw new Error("Upload a PDF, JPG, PNG, GIF, WebP, or saved HTML form.");
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error("File too large - maximum 10 MB.");
-  }
+const MAX_FORM_BYTES = 10 * 1024 * 1024;
+// Base64 expands the request by a third. Leave room for the JSON envelope on Vercel.
+const MAX_AUTO_READ_BYTES = 3_250_000;
+const FORM_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
 
+async function parseEmployeeFormWithAi(file: File, mediaType: string): Promise<ParsedEmployeeForm> {
   const base64 = arrayBufferToBase64(await file.arrayBuffer());
   const response = await fetch("/api/parse-employee-form", {
     method: "POST",
@@ -595,11 +592,14 @@ async function parseEmployeeFormWithAi(file: File): Promise<ParsedEmployeeForm> 
     body: JSON.stringify({ base64, mediaType }),
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(data.error ?? "Could not parse employee form");
+    throw new Error(data?.error ?? "Could not read the form automatically.");
   }
 
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Could not read the form automatically.");
+  }
   return data as ParsedEmployeeForm;
 }
 
@@ -1279,12 +1279,10 @@ export default function EmployeeCenterPage() {
   };
 
   const findAadhaarMatches = async () => {
-    const { data, error } = await supabase.rpc("find_employee_aadhaar_match", {
+    const matches = await employeeIdentityRequest<AadhaarMatch[]>("find", {
       p_aadhaar: normalizeAadhaar(form.aadhaar),
       p_current: selectedId ?? review?.employeeId ?? null,
     });
-    if (error) throw new Error(error.message);
-    const matches = (data ?? []) as AadhaarMatch[];
     setAadhaarMatches(matches);
     return matches;
   };
@@ -1303,7 +1301,7 @@ export default function EmployeeCenterPage() {
         const { error } = await supabase.storage.from("employee-center").upload(path, review.file, { upsert: false });
         if (error && (!("statusCode" in error) || String(error.statusCode) !== "409")) throw new Error(error.message);
       }
-      const { error } = await supabase.rpc("request_employee_identity_review", {
+      await employeeIdentityRequest("request", {
         p_request: requestId,
         p_target: match.id,
         p_aadhaar: normalizeAadhaar(form.aadhaar),
@@ -1311,7 +1309,6 @@ export default function EmployeeCenterPage() {
         p_file_name: review?.file.name ?? null,
         p_file_path: path,
       });
-      if (error) throw new Error(error.message);
       setAadhaarMatches([]);
       flash("Sent to HR for review. Your draft is still open.");
     } catch (error) {
@@ -1341,7 +1338,7 @@ export default function EmployeeCenterPage() {
 
     setSaving(true);
     try {
-      if (/^\d{12}$/.test(aadhaar) && (await findAadhaarMatches()).length) return null;
+      if (aadhaar !== existingAadhaar && /^\d{12}$/.test(aadhaar) && (await findAadhaarMatches()).length) return null;
       let attachment = {};
       if (review) {
         const { error } = await supabase.storage
@@ -1471,15 +1468,35 @@ export default function EmployeeCenterPage() {
       : file.type === "application/pdf" || name.endsWith(".pdf")
         ? "pdf"
         : "image";
+    const mediaType = kind === "pdf" ? "application/pdf" : file.type;
+    if (kind !== "html" && !FORM_MEDIA_TYPES.includes(mediaType)) {
+      flash("Upload a PDF, JPG, PNG, GIF, WebP, or saved HTML form.");
+      return;
+    }
+    if (file.size > MAX_FORM_BYTES) {
+      flash("The form is larger than 10 MB. Choose a smaller file.");
+      return;
+    }
     const employeeId = selectedId ?? crypto.randomUUID();
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
     setReadingForm(true);
     flash("Reading filled form…");
     try {
-      const imported = kind === "html"
-        ? parseFilledHtml(await file.text())
-        : applyParsedEmployeeForm(form, await parseEmployeeFormWithAi(file));
+      let imported;
+      let manualEntryReason: string | undefined;
+      if (kind !== "html" && file.size > MAX_AUTO_READ_BYTES) {
+        manualEntryReason = "This file is too large to read automatically. Enter the details from the original form, then save.";
+      } else {
+        try {
+          imported = kind === "html"
+            ? parseFilledHtml(await file.text())
+            : applyParsedEmployeeForm(form, await parseEmployeeFormWithAi(file, mediaType));
+        } catch (error) {
+          if (kind === "html") throw error;
+          manualEntryReason = "Automatic reading failed. Enter the details from the original form, then save.";
+        }
+      }
 
       setBamini(false);
       setAadhaarMatches([]);
@@ -1489,16 +1506,18 @@ export default function EmployeeCenterPage() {
         kind,
         employeeId,
         path: `${employeeId}/filled-forms/${crypto.randomUUID()}-${safeName}`,
+        manualEntryReason,
         previous: { form, family, photo, photoFile },
       });
       setReviewConfirmed(false);
-      setForm(imported.form);
-      if (imported.family) setFamily(imported.family);
-      if ("photo" in imported && typeof imported.photo === "string" && imported.photo) {
+      if (imported) setForm(imported.form);
+      if (imported?.family) setFamily(imported.family);
+      if (imported && "photo" in imported && typeof imported.photo === "string" && imported.photo) {
         setPhoto(imported.photo);
         setPhotoFile(null);
       }
-      flash("Check the copied details against the original before saving.");
+      if (!manualEntryReason) flash("Check the copied details against the original before saving.");
+      else setStatus("");
     } catch (error) {
       flash(error instanceof Error ? error.message : "Could not read employee form");
     } finally {
@@ -2088,7 +2107,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           <section className={css.reviewHeader} aria-labelledby="review-title">
             <h2 id="review-title" ref={reviewHeading} tabIndex={-1}>Review uploaded form</h2>
             <p>{selectedEmployee ? <>Updating <strong>{selectedEmployee.full_name}</strong>.</> : "Creating a new applicant."}</p>
-            <p>Check the copied details against the original, especially the father’s / husband’s name and both addresses.</p>
+            <p>{review.manualEntryReason ?? "Check the copied details against the original, especially the father’s / husband’s name and both addresses."}</p>
             <div className={css.reviewTyping}>
               <label htmlFor="review-tamil-input">Tamil input</label>
               <select id="review-tamil-input" className={css.select} value={bamini ? "bamini" : "standard"}
@@ -2103,7 +2122,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <label className={css.reviewCheck}>
                 <input type="checkbox" checked={reviewConfirmed} disabled={saving}
                   onChange={(event) => setReviewConfirmed(event.target.checked)} />
-                I’ve checked the copied details against the original.
+                I’ve checked the details against the original.
               </label>
               <button type="button" className="msp-action-button" onClick={() => void saveEmployee()} disabled={saving || !reviewConfirmed}>
                 {saving ? <Loader2 size={15} className={css.spin} /> : <Save size={15} />}
@@ -2135,7 +2154,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
         <form className={review ? `${css.content} ${css.reviewFields}` : css.content} inert={readingForm || (Boolean(review) && saving)}
           onChangeCapture={() => { if (review) setReviewConfirmed(false); }}
           onSubmit={(event) => event.preventDefault()}>
-          {review && <h3 className={css.reviewFieldsHeading}>Copied details</h3>}
+          {review && <h3 className={css.reviewFieldsHeading}>{review.manualEntryReason ? "Applicant details" : "Copied details"}</h3>}
           <section className={css.block}>
             <div className={css.blockHead}>
               <span className={css.blockNum}>1</span>
