@@ -9,6 +9,7 @@ import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save
 import { supabase } from "@/lib/supabase";
 import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
+import { employeeFormLabels } from "@/lib/employee-form-labels";
 import css from "./employee-center.module.css";
 import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
@@ -386,41 +387,6 @@ const escapeHtml = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 
-const fieldLabels: Partial<Record<keyof FormState, string[]>> = {
-  estateName: ["Estate Name"],
-  fullName: ["Full Name", "Full Name (as per Aadhaar)"],
-  parentSpouseName: ["Father's / Husband's Name"],
-  dob: ["Date of Birth"],
-  age: ["Age"],
-  gender: ["Gender"],
-  maritalStatus: ["Marital Status"],
-  aadhaar: ["Aadhaar Number"],
-  pan: ["PAN", "PAN (if any)"],
-  mobile: ["Mobile", "Mobile Number"],
-  altContact: ["Alternate Contact"],
-  reference: ["Reference"],
-  permAddress: ["Permanent Address"],
-  currAddress: ["Current Address"],
-  empId: ["Employee ID / Code"],
-  doj: ["Date of Joining"],
-  jobRole: ["Job Role / Designation"],
-  section: ["Section / Division"],
-  wage: ["Daily Wage / Salary"],
-  payMode: ["Payment Mode"],
-  bankAcc: ["Bank Account Number"],
-  ifsc: ["IFSC Code"],
-  experience: ["Previous Experience", "Previous Experience (Years)"],
-  education: ["Education Level"],
-  epf: ["EPF/PF UAN / Member ID"],
-  esi: ["ESI Number", "ESI Number (if applicable)"],
-  emName: ["Emergency Contact Name & Relation"],
-  emNumber: ["Emergency Contact Number"],
-  bloodGroup: ["Blood Group"],
-  medical: ["Medical Conditions / Allergies"],
-  nomineeName: ["Nominee Name", "Nominee Name (for benefits)"],
-  nomineeRel: ["Relation"],
-};
-
 const namedFormFields: Partial<Record<keyof FormState, string>> = {
   estateName: "estateName",
   fullName: "fullName",
@@ -555,7 +521,7 @@ function parseFilledHtml(html: string) {
   (Object.keys(parsedForm) as (keyof FormState)[]).forEach((key) => {
     const namedField = namedFormFields[key];
     const namedValue = namedField ? valueByName(doc, namedField) : "";
-    const summaryValue = fieldLabels[key] ? valueBySummaryLabel(doc, fieldLabels[key]) : "";
+    const summaryValue = valueBySummaryLabel(doc, employeeFormLabels[key]);
     parsedForm[key] = (namedValue || summaryValue || parsedForm[key]).trim();
   });
 
@@ -2107,7 +2073,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           <section className={css.reviewHeader} aria-labelledby="review-title">
             <h2 id="review-title" ref={reviewHeading} tabIndex={-1}>Review uploaded form</h2>
             <p>{selectedEmployee ? <>Updating <strong>{selectedEmployee.full_name}</strong>.</> : "Creating a new applicant."}</p>
-            <p>{review.manualEntryReason ?? "Check the copied details against the original, especially the father’s / husband’s name and both addresses."}</p>
+            <p>{review.manualEntryReason ?? "Check each field against the original and fill in any missing details before saving."}</p>
             <div className={css.reviewTyping}>
               <label htmlFor="review-tamil-input">Tamil input</label>
               <select id="review-tamil-input" className={css.select} value={bamini ? "bamini" : "standard"}
