@@ -6,9 +6,9 @@ export const employeeFormLabels = {
   age: ["Age", "வயது"],
   gender: ["Gender", "பாலினம்"],
   maritalStatus: ["Marital Status", "திருமண நிலை"],
-  aadhaar: ["Aadhaar Number", "ஆதார் எண்", "ஆதார் அட்டை எண்", "Aadhar Number", "Aadhaar No"],
+  aadhaar: ["Aadhaar Number", "ஆதார் எண்", "ஆதார் அட்டை எண்", "ஆதார் இலக்கம்", "Aadhar Number", "Aadhaar No"],
   pan: ["PAN", "PAN (if any)", "பான் எண்", "பான் எண் (இருந்தால்)", "PAN Number"],
-  mobile: ["Mobile", "Mobile Number", "அலைபேசி எண்", "கைப்பேசி எண்", "மொபைல் எண்", "Mobile No"],
+  mobile: ["Mobile", "Mobile Number", "அலைபேசி எண்", "கைப்பேசி எண்", "மொபைல் எண்", "செல்பேசி எண்", "Mobile No"],
   altContact: ["Alternate Contact", "மாற்று தொடர்பு எண்", "Alternate Contact Number"],
   reference: ["Reference", "பரிந்துரைப்பவர்"],
   permAddress: ["Permanent Address", "நிரந்தர முகவரி"],
@@ -35,3 +35,6 @@ export const employeeFormLabels = {
   hrSigDate: ["Signature of HR (Manager)", "மனித வளங்கள் மேலாளர் கையொப்பம்"],
   mdSigDate: ["Managing Director", "நிர்வாக இயக்குநர்"],
 };
+
+export const employeeScanContactFields = ["aadhaar", "pan", "mobile"] as const;
+export type EmployeeScanContactField = (typeof employeeScanContactFields)[number];

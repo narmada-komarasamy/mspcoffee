@@ -66,11 +66,13 @@ test("Shifted and conflicting scan values are left for manual review", () => {
   ];
   assert.deepEqual(scan.mapEmployeeFormScan({ fields, family: [] }), {
     aadhaar: "9100 0000 0123",
+    reviewContactFields: ["pan", "mobile"],
     family: [],
   });
 });
 
-test("PDF parser returns validated registry fields from the transcription response", async () => {
+test("Tamil PDF parser independently rereads swapped Aadhaar and Mobile and a shifted PAN", async () => {
+  let calls = 0;
   const route = load("src/app/api/parse-employee-form/route.ts", {
     "next/server": { NextResponse: Response },
     "@/lib/auth/api": { requireApiUser: async () => ({ user: { id: "test-reader" } }) },
@@ -83,11 +85,18 @@ test("PDF parser returns validated registry fields from the transcription respon
       const body = JSON.parse(request.body);
       assert.equal(body.input[0].content[0].type, "input_file");
       assert.equal(body.text.format.strict, true);
+      calls += 1;
+      if (calls === 2) assert.match(body.instructions, /Independently reread only/);
       const text = JSON.stringify({
-        fields: [
-          { label: "Full Name (as per Aadhaar)", value: "Sample Applicant" },
-          { label: "PAN", value: "9000000000" },
-          { label: "Mobile", value: "9000000000" },
+        fields: calls === 1 ? [
+          { label: "முழு பெயர்", value: "மாதிரி விண்ணப்பதாரர்" },
+          { label: "ஆதார் எண்", value: "9000000000" },
+          { label: "பான் எண்", value: "9000000000" },
+          { label: "அலைபேசி எண்", value: "999000000101" },
+        ] : [
+          { label: "ஆதார் எண்", value: "9990 0000 0101" },
+          { label: "பான் எண்", value: "" },
+          { label: "அலைபேசி எண்", value: "9000000000" },
         ],
         family: [],
       });
@@ -99,5 +108,32 @@ test("PDF parser returns validated registry fields from the transcription respon
     body: JSON.stringify({ base64: "JVBERg==", mediaType: "application/pdf" }),
   }));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { fullName: "Sample Applicant", mobile: "9000000000", family: [] });
+  assert.equal(calls, 2);
+  assert.deepEqual(await response.json(), {
+    fullName: "மாதிரி விண்ணப்பதாரர்", aadhaar: "9990 0000 0101", mobile: "9000000000", family: [],
+  });
+});
+
+test("English rows keep valid Aadhaar, Mobile and PAN values in their own fields", () => {
+  const fields = [
+    { label: "Mobile Number", value: "+91 90000 00000" },
+    { label: "PAN (if any)", value: "ABCDE0000F" },
+    { label: "Aadhaar Number", value: "9990 0000 0101" },
+  ];
+  assert.deepEqual(scan.mapEmployeeFormScan({ fields, family: [] }), {
+    aadhaar: "9990 0000 0101", pan: "ABCDE0000F", mobile: "+91 90000 00000", family: [],
+  });
+});
+
+test("A reread may not reuse an already accepted phone number as Aadhaar", () => {
+  const original = scan.mapEmployeeFormScan({ fields: [
+    { label: "ஆதார் எண்", value: "9000000000" },
+    { label: "அலைபேசி எண்", value: "+91 9000000000" },
+  ], family: [] });
+  const reread = { fields: [
+    { label: "ஆதார் எண்", value: "9190 0000 0000" },
+  ], family: [] };
+  assert.deepEqual(scan.recoverEmployeeScanContacts(original, reread), {
+    mobile: "+91 9000000000", family: [], reviewContactFields: ["aadhaar"],
+  });
 });

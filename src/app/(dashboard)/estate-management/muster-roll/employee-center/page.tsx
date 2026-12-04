@@ -9,7 +9,7 @@ import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save
 import { supabase } from "@/lib/supabase";
 import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamini-tamil";
 import { signedStorageUrl } from "@/lib/storage/urls";
-import { employeeFormLabels } from "@/lib/employee-form-labels";
+import { employeeFormLabels, type EmployeeScanContactField } from "@/lib/employee-form-labels";
 import css from "./employee-center.module.css";
 import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
@@ -30,11 +30,13 @@ type FilledFormReview = {
   employeeId: string;
   path: string;
   manualEntryReason?: string;
+  reviewContactFields?: EmployeeScanContactField[];
   previous: { form: FormState; family: FamilyMember[]; photo: string; photoFile: File | null };
 };
 
 type ParsedEmployeeForm = Partial<FormState> & {
   family?: Omit<FamilyMember, "id">[];
+  reviewContactFields?: EmployeeScanContactField[];
 };
 
 type FormState = {
@@ -591,6 +593,7 @@ function applyParsedEmployeeForm(current: FormState, parsed: ParsedEmployeeForm)
   return {
     form: next,
     family: familyRows.length ? familyRows : undefined,
+    reviewContactFields: parsed.reviewContactFields,
   };
 }
 
@@ -1297,8 +1300,16 @@ export default function EmployeeCenterPage() {
 
     const aadhaar = normalizeAadhaar(form.aadhaar);
     const existingAadhaar = normalizeAadhaar(selectedEmployee?.aadhaar_number ?? "");
-    if (aadhaar && aadhaar !== existingAadhaar && !/^\d{12}$/.test(aadhaar)) {
+    if (aadhaar && (review || aadhaar !== existingAadhaar) && !/^\d{12}$/.test(aadhaar)) {
       flash("Enter all 12 digits of the Aadhaar number.");
+      return null;
+    }
+    if (review && aadhaar && aadhaar === form.mobile.replace(/\D/g, "")) {
+      flash("The same number appears under Aadhaar and Mobile. Check both rows on the original form.");
+      return null;
+    }
+    if (review && /^\d{10}$/.test(form.pan.replace(/[\s-]/g, ""))) {
+      flash("A phone-length number appears under PAN. Check the original and clear PAN if that row is empty.");
       return null;
     }
 
@@ -1473,6 +1484,7 @@ export default function EmployeeCenterPage() {
         employeeId,
         path: `${employeeId}/filled-forms/${crypto.randomUUID()}-${safeName}`,
         manualEntryReason,
+        reviewContactFields: imported && "reviewContactFields" in imported ? imported.reviewContactFields : undefined,
         previous: { form, family, photo, photoFile },
       });
       setReviewConfirmed(false);
@@ -2074,6 +2086,12 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             <h2 id="review-title" ref={reviewHeading} tabIndex={-1}>Review uploaded form</h2>
             <p>{selectedEmployee ? <>Updating <strong>{selectedEmployee.full_name}</strong>.</> : "Creating a new applicant."}</p>
             <p>{review.manualEntryReason ?? "Check each field against the original and fill in any missing details before saving."}</p>
+            {Boolean(review.reviewContactFields?.length) && (
+              <p role="status">
+                The scan could not confirm {review.reviewContactFields?.map((field) => employeeFormLabels[field][0]).join(", ")}.
+                Check those rows on the original form before saving.
+              </p>
+            )}
             <div className={css.reviewTyping}>
               <label htmlFor="review-tamil-input">Tamil input</label>
               <select id="review-tamil-input" className={css.select} value={bamini ? "bamini" : "standard"}
