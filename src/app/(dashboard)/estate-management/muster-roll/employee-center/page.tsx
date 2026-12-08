@@ -5,6 +5,7 @@ import { formatDateTime as formatAppDateTime } from '@/lib/date-format';
 
 import { ChangeEvent, InputHTMLAttributes, KeyboardEvent, TextareaHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save, Search, Trash2, Upload, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -1912,6 +1913,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
           >
             <Printer size={15} /> Print profile / Save PDF
           </button>
+          <Link className="msp-action-button msp-action-button--secondary" href="/user-guides/employee-profile-print">
+            Print guide
+          </Link>
           <button type="button" className={css.btn} onClick={resetForm}>
             <RotateCcw size={15} /> Clear form
           </button>

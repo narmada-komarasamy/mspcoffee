@@ -16,5 +16,11 @@ export const USER_GUIDES = [{
   languages: 'English + தமிழ்', version: '1.1', updated: '12 November 2026', pages: 2,
   featureHref: '/ho-fuel', featureLabel: 'HO Fuel',
   pdfFile: 'MSP_Coffee_HO_Fuel_Guide.pdf', pagePrefix: 'ho-fuel-guide-page',
+}, {
+  id: 'employee-profile-print', title: 'Print Employee Profiles',
+  description: 'Open an employee profile, check the A4 print preview and print or save a PDF for the staff file.',
+  languages: 'English + தமிழ்', version: '1.0', updated: '08/12/2026', pages: 2,
+  featureHref: '/estate-management/muster-roll/employee-center', featureLabel: 'Employee Registry',
+  pdfFile: 'MSP_Coffee_Employee_Profile_Print_Guide.pdf', pagePrefix: 'employee-profile-print-guide-page',
 }] as const;
 export type UserGuide = (typeof USER_GUIDES)[number];

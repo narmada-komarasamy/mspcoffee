@@ -80,6 +80,17 @@ test('Fleet guide serves its approved PDF and four pages, with strict page bound
  for(const page of [1,2,3,4])assert.equal((await h.asset(req('?page='+page),ctx)).status,200);
  for(const page of ['0','5','01','-1','1.0','../README'])assert.equal((await h.asset(req('?page='+encodeURIComponent(page)),ctx)).status,404);
 });
+test('Employee Profile Print guide serves its PDF and two previews only with Registry access',async()=>{
+ const h=handlers(),ctx=context('employee-profile-print');
+ const pdf=await h.asset(req('?download=1'),ctx);
+ assert.equal(pdf.status,200);
+ assert.match(pdf.headers.get('Content-Disposition'),/MSP_Coffee_Employee_Profile_Print_Guide.pdf/);
+ for(const page of [1,2])assert.equal((await h.asset(req('?page='+page),ctx)).headers.get('Content-Type'),'image/png');
+ const denied=handlers(0,{'employee-profile-print':403});
+ assert.equal((await denied.asset(req('?download=1'),ctx)).status,403);
+ assert.equal((await denied.asset(req('?page=1'),ctx)).status,403);
+ assert.ok(!(await (await denied.list(req())).json()).guides.some(guide=>guide.id==='employee-profile-print'));
+});
 test('guide authorization dispatches to feature guards with read-only fleet access',async()=>{
  const calls=[];
  const auth=load('src/lib/user-guide-auth.ts',{

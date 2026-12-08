@@ -3,16 +3,16 @@ import { courierAuth } from '@/app/api/courier/_auth';
 import { fleetAuth } from '@/lib/fleet/auth';
 import { requireApiUser, UUID_RE } from '@/lib/auth/api';
 
-async function hoFuelGuideAuth(request: Request) {
-  const auth = await requireApiUser(request, ['admin', 'supervisor', 'ceo']);
+async function featureGuideAuth(request: Request, featureHref: string, roles: string[]) {
+  const auth = await requireApiUser(request, roles);
   if ('error' in auth || auth.user.role === 'admin') return auth;
   const { data, error } = await auth.supabase.from('role_permissions').select('access')
-    .eq('role', auth.user.role).eq('page_href', '/ho-fuel').maybeSingle();
+    .eq('role', auth.user.role).eq('page_href', featureHref).maybeSingle();
   if (error) return { error: NextResponse.json({ error: 'Unable to verify permissions.' }, { status: 503 }) };
   let access = data?.access ?? 'write';
   if (UUID_RE.test(auth.user.id)) {
     const { data: user, error: userError } = await auth.supabase.from('user_permissions').select('access')
-      .eq('user_id', auth.user.id).eq('page_href', '/ho-fuel').maybeSingle();
+      .eq('user_id', auth.user.id).eq('page_href', featureHref).maybeSingle();
     if (userError) return { error: NextResponse.json({ error: 'Unable to verify permissions.' }, { status: 503 }) };
     access = user?.access ?? access;
   }
@@ -23,6 +23,9 @@ async function hoFuelGuideAuth(request: Request) {
 export async function userGuideAuth(request: Request, id: string) {
   if (id === 'courier-tracking') return courierAuth(request);
   if (id === 'fleet-fuel') return fleetAuth(request, false);
-  if (id === 'ho-fuel') return hoFuelGuideAuth(request);
+  if (id === 'ho-fuel') return featureGuideAuth(request, '/ho-fuel', ['admin', 'supervisor', 'ceo']);
+  if (id === 'employee-profile-print') {
+    return featureGuideAuth(request, '/estate-management/muster-roll/employee-center', ['admin', 'supervisor', 'worker', 'ceo', 'hr']);
+  }
   return {error:NextResponse.json({error:'Guide not found.'},{status:404})};
 }
