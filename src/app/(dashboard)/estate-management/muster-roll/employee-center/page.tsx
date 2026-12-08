@@ -1775,7 +1775,7 @@ ${field("empId", "Employee ID / Code", form.empId)}${field("doj", "Date of Joini
 <div class="section"><h2>Other Information</h2><div class="grid">
 ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emNumber", "Emergency Contact Number", form.emNumber)}${field("bloodGroup", "Blood Group", form.bloodGroup)}${field("medical", "Medical Conditions / Allergies", form.medical, true)}${field("nomineeName", "Nominee Name", form.nomineeName)}${field("nomineeRel", "Relation", form.nomineeRel)}
 </div></div>
-<div class="section"><p>I hereby declare that the above information is true to the best of my knowledge.</p><div class="sig"><div><div class="line"></div><strong>Signature of Employee</strong><p>Date: ${escapeHtml(form.empSigDate)}</p></div><div><div class="line"></div><strong>Signature of HR (Manager)</strong><p>Date: ${escapeHtml(form.hrSigDate)}</p></div><div><div class="line"></div><strong>Managing Director</strong><p>Date: ${escapeHtml(form.mdSigDate)}</p></div></div></div>
+<div class="section"><p>I hereby declare that the above information is true to the best of my knowledge.</p><div class="sig"><div><div class="line"></div><strong>Signature of Employee</strong><p>Date: ${escapeHtml(form.empSigDate)}</p></div><div><div class="line"></div><strong>Signature of HR (Manager)</strong><p>Date: ${escapeHtml(form.hrSigDate)}</p></div><div><div class="line"></div><strong>${employeeFormLabels.mdSigDate[0]} <span lang="ta">${employeeFormLabels.mdSigDate[1]}</span></strong><p>Date: ${escapeHtml(form.mdSigDate)}</p></div></div></div>
 </div></div></body></html>`;
 
     const blob = new Blob([html], { type: "text/html" });
@@ -2363,8 +2363,8 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               </div>
               <div className={css.sigCell}>
                 <div className={css.sigLine} />
-                <div className={css.roleEn}>Managing Director</div>
-                <div className={`${css.roleTa} ${css.tamil}`}>நிர்வாக இயக்குநர்</div>
+                <div className={css.roleEn}>{employeeFormLabels.mdSigDate[0]}</div>
+                <div className={`${css.roleTa} ${css.tamil}`} lang="ta">{employeeFormLabels.mdSigDate[1]}</div>
                 <div className={css.dateLine}>Date: <DateInput type="date" className={css.input} value={form.mdSigDate} onChange={(e) => update("mdSigDate", e.target.value)} /></div>
               </div>
             </div>

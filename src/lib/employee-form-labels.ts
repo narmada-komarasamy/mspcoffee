@@ -33,7 +33,7 @@ export const employeeFormLabels = {
   nomineeRel: ["Relation", "Nominee Relation", "உறவுமுறை"],
   empSigDate: ["Signature of Employee", "தொழிலாளியின் கையொப்பம்"],
   hrSigDate: ["Signature of HR (Manager)", "மனித வளங்கள் மேலாளர் கையொப்பம்"],
-  mdSigDate: ["Managing Director", "நிர்வாக இயக்குநர்"],
+  mdSigDate: ["Manager", "மேலாளர்", "Managing Director", "நிர்வாக இயக்குநர்"],
 };
 
 export const employeeScanContactFields = ["aadhaar", "pan", "mobile"] as const;
