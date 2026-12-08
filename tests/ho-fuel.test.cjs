@@ -25,3 +25,21 @@ test('future purchases cannot inflate current stock; each fuel reconciles separa
   assert.equal(totals.amt, 10000);
   assert.equal(rows.length, 4);
 });
+
+test('a physical opening count replaces earlier movements and includes count-day purchases and issues', () => {
+  const openingStock = { date: '2026-12-08', diesel_l: 210, petrol_l: 69 };
+  const rows = [
+    { date: '2026-12-07', transaction_type: 'PURCHASE', fuel_type: 'DIESEL', qty_l: 400, amount: 36000 },
+    { date: '2026-12-07', transaction_type: 'ISSUE', fuel_type: 'PETROL', qty_l: 25, amount: 0 },
+    { date: '2026-12-08', transaction_type: 'ISSUE', fuel_type: 'DIESEL', qty_l: 8, amount: 0 },
+    { date: '2026-12-08', transaction_type: 'PURCHASE', fuel_type: 'PETROL', qty_l: 10, amount: 1000 },
+    { date: '2026-12-09', transaction_type: 'ISSUE', fuel_type: 'PETROL', qty_l: 4, amount: 0 },
+  ];
+  const openingTotals = fuelTotals(rows.slice(0, 2), openingStock);
+  assert.equal(openingTotals.dieselStock, 210);
+  assert.equal(openingTotals.petrolStock, 69);
+  assert.equal(openingTotals.totalPurchased, 0);
+  const today = fuelTotals(currentFuelRows(rows, '2026-12-08'), openingStock);
+  assert.deepEqual([today.dieselStock, today.petrolStock, today.amt], [202, 79, 1000]);
+  assert.equal(fuelTotals(rows, openingStock).petrolStock, 75);
+});

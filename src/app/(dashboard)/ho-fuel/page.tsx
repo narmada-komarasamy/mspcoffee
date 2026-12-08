@@ -12,7 +12,7 @@ import {
 } from "recharts";
 import { AlertTriangle, Download, Palette } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { fuelPeriod, hoFuelToday, currentFuelRows, fuelTotals, formatFuelDate, parseFuelDate } from "@/lib/ho-fuel";
+import { fuelPeriod, hoFuelToday, currentFuelRows, fuelStockRows, fuelTotals, formatFuelDate, parseFuelDate, type FuelOpeningStock } from "@/lib/ho-fuel";
 import { BillUpload, PurchaseBills, fuelRequest, type FuelBill } from "./bills";
 import css from "./ho-fuel.module.css";
 
@@ -72,6 +72,7 @@ function fmtCur(n: number) {
 export default function HoFuelPage() {
   const [tab, setTab] = useState<"overview" | "consumers" | "log" | "entry">("overview");
   const [rows, setRows] = useState<TxRow[]>([]);
+  const [openingStock, setOpeningStock] = useState<FuelOpeningStock | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -109,6 +110,14 @@ export default function HoFuelPage() {
   const colors: HoColors = { teal: 'var(--t-accent)', gold: 'var(--t-gold)', red: '#e8524a', green: 'var(--t-green)' };
 
   const loadData = useCallback(async () => {
+    try {
+      const result = await fuelRequest("/api/ho-fuel/opening-stock");
+      setOpeningStock(result.openingStock);
+    } catch {
+      setLoadError("Could not load the HO Fuel opening stock. Please retry.");
+      setLoading(false);
+      return;
+    }
     const all: TxRow[] = [];
     let from = 0;
     const size = 1000;
@@ -150,7 +159,8 @@ export default function HoFuelPage() {
   const asOf = hoFuelToday();
   const currentRows = useMemo(() => currentFuelRows(rows, asOf), [rows, asOf]);
   const futureCount = rows.length - currentRows.length;
-  const totals = useMemo(() => fuelTotals(currentRows), [currentRows]);
+  const stockRows = useMemo(() => fuelStockRows(currentRows, openingStock), [currentRows, openingStock]);
+  const totals = useMemo(() => fuelTotals(currentRows, openingStock), [currentRows, openingStock]);
 
   if (loading) return <div className={css.loading}>Loading HO Fuel data…</div>;
 
@@ -159,7 +169,9 @@ export default function HoFuelPage() {
   return (
     <div style={{} as React.CSSProperties}>
       <div style={{ textAlign: 'right', marginBottom: '0.75rem' }}><Link href="/user-guides/ho-fuel" style={{ color: 'var(--t-accent)', fontWeight: 600 }}>How to use this page →</Link></div>
-      <p className={css.chartSubTitle}>Stock and consumption through {formatFuelDate(asOf)} (India time). Stock = recorded purchases − recorded issues; opening stock is not recorded separately.</p>
+      <p className={css.chartSubTitle}>Stock through {formatFuelDate(asOf)} (India time). {openingStock
+        ? <>Physical opening stock on {formatFuelDate(openingStock.date)} was {fmt(openingStock.diesel_l)} L diesel and {fmt(openingStock.petrol_l)} L petrol. The Overview includes movements dated {formatFuelDate(openingStock.date)} onward. Earlier entries are available in the Transaction Log.</>
+        : "Stock is calculated from recorded purchases minus recorded issues."}</p>
       {futureCount > 0 && <div role="alert" className={css.alertBanner}>{futureCount} future-dated entries are excluded from stock and consumption totals. Review their dates in Transaction Log.</div>}
       <div className={css.tabs}>
         {([
@@ -185,7 +197,7 @@ export default function HoFuelPage() {
         </button>
       </div>
 
-      {tab === "overview"  && <OverviewTab  rows={currentRows} totals={totals} colors={colors} />}
+      {tab === "overview"  && <OverviewTab  rows={stockRows} totals={totals} openingStock={openingStock} colors={colors} />}
       {tab === "consumers" && <ConsumersTab rows={currentRows} colors={colors} />}
       {tab === "log"       && <LogTab       rows={rows} />}
       {tab === "entry"     && <EntryTab     rows={rows} onSaved={loadData} />}
@@ -250,14 +262,14 @@ export default function HoFuelPage() {
 // ─────────────────────────────────────────────────────────────────────────────
 // OVERVIEW TAB
 // ─────────────────────────────────────────────────────────────────────────────
-function OverviewTab({ rows, totals, colors }: {
+function OverviewTab({ rows, totals, openingStock, colors }: {
   rows: TxRow[];
-  totals: { dP:number; dI:number; pP:number; pI:number; amt:number;
-            dieselStock:number; petrolStock:number; totalPurchased:number; totalIssued:number };
+  totals: ReturnType<typeof fuelTotals>;
+  openingStock: FuelOpeningStock | null;
   colors: HoColors;
 }) {
-  const { teal, gold, red, green } = colors;
-  const { dP, dI, pP, pI, amt, dieselStock, petrolStock, totalPurchased, totalIssued } = totals;
+  const { teal, gold } = colors;
+  const { dP, dI, pP, pI, dieselStock, petrolStock, totalPurchased, totalIssued } = totals;
 
   const lowDiesel = dieselStock < LOW_DIESEL_THRESHOLD;
   const lowPetrol = petrolStock < LOW_PETROL_THRESHOLD;
@@ -265,6 +277,7 @@ function OverviewTab({ rows, totals, colors }: {
   // Timeline — monthly
   const timelineData = useMemo(() => {
     const map = new Map<string, { purchase: number; issued: number }>();
+    if (openingStock) map.set(openingStock.date.slice(0, 7), { purchase: 0, issued: 0 });
     for (const r of rows) {
       const key = `${r.year}-${String(r.month).padStart(2,"0")}`;
       const cur = map.get(key) ?? { purchase: 0, issued: 0 };
@@ -272,18 +285,20 @@ function OverviewTab({ rows, totals, colors }: {
       else cur.issued += r.qty_l;
       map.set(key, cur);
     }
-    const months = Array.from(map.entries()).sort();
-    return months.map(([key, v], index) => {
-      const running = months.slice(0, index + 1).reduce((sum, [, month]) => sum + month.purchase - month.issued, 0);
+    let running = openingStock ? openingStock.diesel_l + openingStock.petrol_l : 0;
+    const months = [];
+    for (const [key, v] of Array.from(map.entries()).sort()) {
+      running += v.purchase - v.issued;
       const [y, m] = key.split("-");
-      return {
+      months.push({
         label: MONTHS[parseInt(m)-1] + " " + y.slice(2),
         purchase: Math.round(v.purchase * 10) / 10,
         issued: Math.round(v.issued * 10) / 10,
         stock: Math.round(running * 10) / 10,
-      };
-    });
-  }, [rows]);
+      });
+    }
+    return months;
+  }, [rows, openingStock]);
 
   // Estate issues
   const estateData = useMemo(() => {
@@ -424,7 +439,7 @@ function OverviewTab({ rows, totals, colors }: {
               />
               <Line type="monotone" dataKey="purchase" stroke="var(--t-accent)" strokeWidth={2} dot={false} name="Purchased (L)" />
               <Line type="monotone" dataKey="issued"   stroke="var(--t-gold)" strokeWidth={2} dot={false} name="Issued (L)" strokeDasharray="4 2" />
-              <Line type="monotone" dataKey="stock"    stroke="var(--t-accent)" strokeWidth={2} dot={false} name="Running Stock (L)" />
+              <Line type="monotone" dataKey="stock"    stroke="var(--t-accent)" strokeWidth={2} dot={timelineData.length === 1} name="Running Stock (L)" />
             </LineChart>
           </ResponsiveContainer>
         ) : (

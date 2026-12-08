@@ -13,13 +13,19 @@ export function hoFuelToday() {
 
 type FuelTransaction = { date: string; fuel_type: string; transaction_type: string; qty_l: number; amount: number };
 
+export type FuelOpeningStock = { date: string; diesel_l: number; petrol_l: number };
+
 export function currentFuelRows<T extends FuelTransaction>(rows: T[], asOf: string) {
   return rows.filter(row => row.date <= asOf);
 }
 
-export function fuelTotals(rows: FuelTransaction[]) {
+export function fuelStockRows<T extends FuelTransaction>(rows: T[], openingStock: FuelOpeningStock | null) {
+  return openingStock ? rows.filter(row => row.date >= openingStock.date) : rows;
+}
+
+export function fuelTotals(rows: FuelTransaction[], openingStock: FuelOpeningStock | null = null) {
   let dP = 0, dI = 0, pP = 0, pI = 0, amt = 0;
-  for (const row of rows) {
+  for (const row of fuelStockRows(rows, openingStock)) {
     const qty = Number(row.qty_l);
     if (row.transaction_type === 'PURCHASE') {
       if (row.fuel_type === 'DIESEL') dP += qty;
@@ -30,7 +36,8 @@ export function fuelTotals(rows: FuelTransaction[]) {
       if (row.fuel_type === 'PETROL') pI += qty;
     }
   }
-  return { dP, dI, pP, pI, amt, dieselStock: dP - dI, petrolStock: pP - pI,
+  return { dP, dI, pP, pI, amt, dieselStock: (openingStock?.diesel_l ?? 0) + dP - dI,
+    petrolStock: (openingStock?.petrol_l ?? 0) + pP - pI,
     totalPurchased: dP + pP, totalIssued: dI + pI };
 }
 
