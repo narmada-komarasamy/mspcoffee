@@ -4,6 +4,7 @@ import { formatDateTime as formatAppDateTime } from '@/lib/date-format';
 
 
 import { ChangeEvent, InputHTMLAttributes, KeyboardEvent, TextareaHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Download, ExternalLink, IdCard, Loader2, Plus, Printer, RotateCcw, Save, Search, Trash2, Upload, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -11,6 +12,7 @@ import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamin
 import { signedStorageUrl } from "@/lib/storage/urls";
 import { employeeFormLabels, type EmployeeScanContactField } from "@/lib/employee-form-labels";
 import css from "./employee-center.module.css";
+import { EmployeeProfilePrint } from "./employee-profile-print";
 import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
 
@@ -39,43 +41,7 @@ type ParsedEmployeeForm = Partial<FormState> & {
   reviewContactFields?: EmployeeScanContactField[];
 };
 
-type FormState = {
-  estateName: string;
-  fullName: string;
-  parentSpouseName: string;
-  dob: string;
-  age: string;
-  gender: string;
-  maritalStatus: string;
-  aadhaar: string;
-  pan: string;
-  mobile: string;
-  altContact: string;
-  reference: string;
-  permAddress: string;
-  currAddress: string;
-  empId: string;
-  doj: string;
-  jobRole: string;
-  section: string;
-  wage: string;
-  payMode: string;
-  bankAcc: string;
-  ifsc: string;
-  experience: string;
-  education: string;
-  epf: string;
-  esi: string;
-  emName: string;
-  emNumber: string;
-  bloodGroup: string;
-  medical: string;
-  nomineeName: string;
-  nomineeRel: string;
-  empSigDate: string;
-  hrSigDate: string;
-  mdSigDate: string;
-};
+type FormState = Record<keyof typeof employeeFormLabels, string>;
 
 type EmployeeRow = {
   id: string;
@@ -1009,6 +975,8 @@ export default function EmployeeCenterPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [photo, setPhoto] = useState("");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [printProfile, setPrintProfile] = useState<{ form: FormState; family: FamilyMember[]; photo: string } | null>(null);
+  const printSheet = useRef<HTMLElement>(null);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1037,6 +1005,23 @@ export default function EmployeeCenterPage() {
     setStatus(message);
     window.setTimeout(() => setStatus((current) => (current === message ? "" : current)), 3500);
   }, []);
+
+  useEffect(() => {
+    const finishPrint = () => setPrintProfile(null);
+    window.addEventListener("afterprint", finishPrint);
+    return () => window.removeEventListener("afterprint", finishPrint);
+  }, []);
+
+  const printEmployeeProfile = async () => {
+    flushSync(() => setPrintProfile({ form, family, photo }));
+    const sheet = printSheet.current;
+    if (!sheet) return;
+
+    await Promise.allSettled(
+      Array.from(sheet.querySelectorAll("img"), (img) => img.decode())
+    );
+    if (sheet === printSheet.current) window.print();
+  };
 
   useEffect(() => {
     if (!review) return;
@@ -1919,8 +1904,13 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <ExternalLink size={14} /> View uploaded form
             </a>
           )}
-          <button type="button" className={css.btn} onClick={() => window.print()}>
-            <Printer size={15} /> Print / Save as PDF
+          <button
+            type="button"
+            className="msp-action-button msp-action-button--secondary"
+            onClick={() => void printEmployeeProfile()}
+            disabled={!form.fullName.trim() || saving}
+          >
+            <Printer size={15} /> Print profile / Save PDF
           </button>
           <button type="button" className={css.btn} onClick={resetForm}>
             <RotateCcw size={15} /> Clear form
@@ -2384,6 +2374,10 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
         </footer>
         </div>
       </div>
+      {printProfile && createPortal(
+        <EmployeeProfilePrint {...printProfile} logo={mspLogoPath} companyAddress={companyAddress} sheetRef={printSheet} />,
+        document.body
+      )}
     </div>
   );
 }
