@@ -38,7 +38,7 @@ export async function POST(request:Request){
     const result=await response.json();
     if(result.status!=='completed')return NextResponse.json({error:'The bill was not read completely. Split a large invoice into clearer pages and retry; partial extraction was not accepted.'},{status:422});
     const text=result.output_text??result.output?.flatMap((o:{content?:{text?:string}[]})=>o.content??[]).map((o:{text?:string})=>o.text??'').join('');
-    const bill=cleanBill(JSON.parse(text));
+    const bill=cleanBill(JSON.parse(text),false);
     return NextResponse.json({bill},{headers:{'Cache-Control':'private, no-store'}});
   }catch{return NextResponse.json({error:'The bill could not be read completely. Retry with a clearer scan or enter the line items manually.'},{status:422});}
 }

@@ -6,6 +6,7 @@ export type ReconciliationShipment = {
 export type BillLine = {
   id: string; tracking: string; sent: string; destination: string;
   amount: number | null; totalIncludingTax?: number | null;
+  routeConfirmation?: {shipmentId:string; city:string; address:string; note:string};
 };
 export type CourierBill = {
   courier: string; currency: string; invoiceNumber: string; invoiceDate: string;
@@ -16,7 +17,7 @@ export type CourierBill = {
   sourceLabel?: string; warnings: string[];
 };
 export type MatchStatus = 'matched' | 'duplicate' | 'missing_tracking' | 'not_found' | 'ambiguous' | 'date_difference' | 'cost_difference' | 'destination_difference' | 'invalid_line' | 'already_billed';
-export type MatchRow = {line: BillLine; status: MatchStatus; shipment?: ReconciliationShipment; reason: string; suggestedTracking?: string};
+export type MatchRow = {line: BillLine; status: MatchStatus; shipment?: ReconciliationShipment; reason: string; suggestedTracking?: string; routeConfirmed?:boolean};
 export function courierKey(value: string) {
   const key=value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
   if(['professionalcourier','professionalcouriers','theprofessionalcouriers','tpc'].includes(key))return 'professional';
@@ -43,7 +44,7 @@ function differsOnlyBySlashedZero(read: string, registered: string) {
   return read !== registered && read.replaceAll('8','0') === registered.replaceAll('8','0');
 }
 
-export function cleanBill(input: unknown): CourierBill {
+export function cleanBill(input: unknown, keepRouteConfirmations=true): CourierBill {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('The bill reader returned an invalid document.');
   const raw=input as Record<string,unknown>;
   const text=(v:unknown,max=1000)=>typeof v==='string'?v.trim().slice(0,max):'';
@@ -51,7 +52,13 @@ export function cleanBill(input: unknown): CourierBill {
   if(!Array.isArray(raw.lines)||raw.lines.length>500)throw new Error('Read one invoice with no more than 500 lines per upload.');
   const lines=raw.lines.map((item:unknown,i:number)=>{
     const line=item&&typeof item==='object'?item as Record<string,unknown>:{};
-    return {id:'bill-line-'+i,tracking:text(line.tracking,100),sent:text(line.sent,10),destination:text(line.destination,300),amount:amount(line.amount),totalIncludingTax:amount(line.totalIncludingTax)};
+    const cleaned:BillLine={id:'bill-line-'+i,tracking:text(line.tracking,100),sent:text(line.sent,10),destination:text(line.destination,300),amount:amount(line.amount),totalIncludingTax:amount(line.totalIncludingTax)};
+    if(keepRouteConfirmations&&line.routeConfirmation&&typeof line.routeConfirmation==='object'){
+      const route=line.routeConfirmation as Record<string,unknown>;
+      const shipmentId=text(route.shipmentId,100),note=text(route.note);
+      if(shipmentId&&note)cleaned.routeConfirmation={shipmentId,city:text(route.city),address:text(route.address,4000),note};
+    }
+    return cleaned;
   });
   const warnings=Array.isArray(raw.warnings)?raw.warnings.filter((v):v is string=>typeof v==='string').slice(0,30).map(v=>v.slice(0,1000)):[];
   const printedCurrency=text(raw.currency).toUpperCase();
@@ -110,9 +117,14 @@ export function reconciliation(bill: CourierBill, shipments: ReconciliationShipm
     if(shipment.reconciledInvoiceNumber&&shipment.reconciledInvoiceNumber!==bill.invoiceNumber)return result('already_billed','This dispatch has already been linked to another monthly invoice. Check for double billing.',shipment);
     if(shipment.sent!==line.sent)return result('date_difference','Consignment matches, but the dispatch date differs. Check the booking receipt.',shipment);
     const destination=destinationKey(line.destination,courier),city=destinationKey(shipment.city??'',courier);
-    if(city&&city!==destination)return result('destination_difference','Consignment matches, but the destination differs from the register. Check spelling or routing before approval.',shipment);
+    const route=line.routeConfirmation;
+    const differentDestination=!!city&&city!==destination;
+    const routeConfirmed=differentDestination&&route?.shipmentId===shipment.id&&route.city===(shipment.city??'').trim()&&
+      route.address===(shipment.address??'').trim()&&route.note.trim().length>=10;
+    if(differentDestination&&!routeConfirmed)return result('destination_difference','Check the original booking receipt. Record a note if the courier route serves the registered delivery address.',shipment);
     const recorded=cents(shipment.cost),billed=cents(line.totalIncludingTax);
     if(recorded!==null&&billed!==null&&recorded!==billed)return result('cost_difference','The recorded GST-inclusive charge differs from the bill line GST-inclusive total.',shipment);
+    if(routeConfirmed)return {...result('matched','Courier route confirmed from the booking receipt.',shipment),routeConfirmed};
     return result('matched',recorded===null?'Consignment and date matched. Charge will come from the approved bill.':billed===null?'Consignment and date matched. Invoice-level GST and fuel are checked separately; no like-for-like line cost comparison is available.':'Consignment, date and GST-inclusive charge matched.',shipment);
   });
   const billedTracking=new Set(bill.lines.map(l=>trackingKey(l.tracking)).filter(Boolean));

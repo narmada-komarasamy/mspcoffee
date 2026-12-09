@@ -91,6 +91,15 @@ test('verified November scan figures balance and Professional Courier codes matc
  assert.equal(result.rows[1].status,'destination_difference');
  assert.equal(result.unbilled.length,0);
  assert.equal(result.canApprove,false);
+ const route={shipmentId:shipments[1].id,city:'Dindigul',address:'',note:'Booking receipt confirms the BTU route.'};
+ bill.lines[1].routeConfirmation=route;
+ assert.equal(cleanBill(bill,false).lines[1].routeConfirmation,undefined);
+ let confirmed=reconciliation(cleanBill(bill),shipments);
+ assert.equal(confirmed.matched,8);
+ assert.equal(confirmed.rows[1].routeConfirmed,true);
+ assert.equal(confirmed.canApprove,true);
+ confirmed=reconciliation(cleanBill(bill),shipments.map((row,i)=>i===1?{...row,address:'Moved address'}:row));
+ assert.equal(confirmed.rows[1].status,'destination_difference');
  const otherCourier=reconciliation({...bill,courier:'DTDC'},shipments.map(row=>({...row,courier:'DTDC'})));
  assert.equal(otherCourier.rows[4].status,'destination_difference');
 });
