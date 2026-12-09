@@ -114,3 +114,53 @@ test('November dispatches need recipient destination and sender details while ch
  assert.equal(lib.cleanShipment(ready).cost,null);
  assert.equal(lib.cleanShipment({...ready,status:'Pending',tracking:''}).status,'Pending');
 });
+
+test('scanned names allow comparison without changing the saved recipient until merge is chosen', () => {
+ const script = fs.readFileSync('public/courier-app.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+ function element() {
+  return {
+   children:[], value:'', hidden:true, dataset:{},
+   focus(){}, setAttribute(){}, append(...items){this.children.push(...items)},
+   add(item){if(!this.children.length)this.value=item.value;this.children.push(item)},
+   get options(){return this.children},
+   replaceChildren(...items){this.children=items;this.value=items[0]?.value||''},
+   querySelectorAll(){return this.children.map(row=>row.children[3].children[0])},
+  };
+ }
+ const fields = new Map();
+ const $ = key => {
+  if (!fields.has(key)) fields.set(key, element());
+  return fields.get(key);
+ };
+ const recipients = [
+  {id:'one',name:'Retail Customer',phone:'1111111111',city:'Chennai',address:'Saved address'},
+  {id:'two',name:'Retail Customer',phone:'2222222222',city:'Salem',address:'Second address'},
+ ];
+ const ctx = {$, recipients, selectedRecipient:null, Option:function(text,value){return {text,value}},
+  document:{createElement:element}};
+ vm.createContext(ctx);
+ vm.runInContext(script.slice(script.indexOf('let scannedRecipient'),script.indexOf('let selectedRecipient')),ctx);
+ vm.runInContext(script.slice(script.indexOf('const norm='),script.indexOf('async function api')),ctx);
+ vm.runInContext(script.slice(script.indexOf('function clearRecipientMatch'),script.indexOf('function chooseScanFile')),ctx);
+ const scanned = {recipientName:'RETAIL  CUSTOMER',address:'Scanned address',city:'Chennai'};
+ $('address').value = scanned.address;
+ ctx.showRecipientMatch(scanned);
+ assert.equal($('matchedContact').options.length,2);
+ $('matchedContact').value = 'two';
+ $('matchedContact').onchange();
+ $('shipmentOnly').onclick();
+ assert.equal(ctx.selectedRecipient,'two');
+ assert.equal($('address').value,'Scanned address');
+ assert.equal($('updateRecipient').checked,false);
+
+ ctx.showRecipientMatch(scanned);
+ const addressChoice = $('recipientComparison').querySelectorAll().find(select=>select.dataset.field==='address');
+ addressChoice.value = 'Scanned address';
+ $('mergeRecipient').onclick();
+ assert.equal(ctx.selectedRecipient,'one');
+ assert.equal($('phone').value,'1111111111');
+ assert.equal($('address').value,'Scanned address');
+ assert.equal($('updateRecipient').checked,true);
+ assert.equal(recipients[0].address,'Saved address');
+ assert.equal($('recipientMatch').hidden,true);
+});

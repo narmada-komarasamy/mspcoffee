@@ -89,3 +89,42 @@ test('concurrent receipt linking cannot overwrite another edit and cleans up the
  const response=await handlers.POST(new Request('http://localhost/api/courier/receipt',{method:'POST',body:form}));
  assert.equal(response.status,409);assert.equal(version,'version-1');assert.equal(removed.length,1);assert(removed[0].startsWith(id+'/'));
 });
+
+test('shipping label scans use the shipping address and distinguish retail from courier charges', async t => {
+ const handlers = load('src/app/api/courier/extract/route.ts', {
+  '@/lib/courier':lib,
+  '@/lib/auth/rate-limit':{checkRateLimit:()=>({}),rateLimitKey:()=>''},
+  '../_auth':{courierAuth:async()=>({user:{id:'tester'}})},
+ });
+ const previousKey = process.env.OPENAI_API_KEY;
+ process.env.OPENAI_API_KEY = 'test-key';
+ t.after(() => {
+  if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = previousKey;
+ });
+ const fetchModel = t.mock.method(globalThis, 'fetch', async () => Response.json({
+  status:'completed',
+  output_text:JSON.stringify({recipientName:'Retail customer',city:'Sevni',contents:'Coffee, 1 kg',cost:null}),
+ }));
+ const form = new FormData();
+ form.set('mode','shippingLabel');
+ form.set('file', new File(['shipping document'], 'order.pdf', {type:'application/pdf'}));
+ const response = await handlers.POST(new Request('http://localhost/api/courier/extract', {method:'POST',body:form}));
+ assert.equal(response.status, 200);
+ const content = JSON.parse(fetchModel.mock.calls[0].arguments[1].body).input[0].content;
+ assert.equal(content[0].filename, 'shipping-label.pdf');
+ assert.match(content[1].text, /Shipping Address/);
+ assert.match(content[1].text, /Ignore the From, Sender, Return Address, Billing Address/);
+ assert.match(content[1].text, /absent from the delivery block, leave it empty/);
+ assert.match(content[1].text, /Do not use retail totals, order shipping fees/);
+ assert.match(content[1].text, /same order or shipment reference are one shipment/);
+ const {fields} = await response.json();
+ assert.equal(fields.recipientName, 'Retail customer');
+ assert.equal(fields.city, 'Sevni');
+ assert.equal(fields.contents, 'Coffee, 1 kg');
+ assert.equal(fields.courier, '');
+ assert.equal(fields.tracking, '');
+ assert.equal(fields.sent, '');
+ assert.equal(fields.invoiceNumber, '');
+ assert.equal(fields.cost, null);
+});

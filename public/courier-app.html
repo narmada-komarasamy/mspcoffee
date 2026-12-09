@@ -2,7 +2,17 @@
 <html lang="en">
 <head>
 <script src="/msp-dates.js"></script>
-<style>.msp-date-control{position:relative;display:flex;gap:4px;min-width:150px;width:100%;max-width:100%}.msp-date-control>input:first-child{flex:1;min-width:0;width:0}.msp-date-calendar{border:1px solid #e2dbc2;border-radius:6px;background:#f4efdd;color:#596357;min-width:36px;min-height:36px}.msp-date-native{position:absolute!important;right:0!important;top:0!important;width:36px!important;height:100%!important;opacity:0!important;pointer-events:none!important}.msp-date-calendar:focus-visible{outline:2px solid #244a33;outline-offset:2px}@media(pointer:coarse){.msp-date-calendar{min-width:44px;min-height:44px}}@media print{.msp-date-calendar{display:none}}</style>
+<style>.msp-date-control{position:relative;display:flex;gap:4px;min-width:150px;width:100%;max-width:100%}.msp-date-control>input:first-child{flex:1;min-width:0;width:0}.msp-date-calendar{border:1px solid #e2dbc2;border-radius:6px;background:#f4efdd;color:#596357;min-width:36px;min-height:36px}.msp-date-native{position:absolute!important;right:0!important;top:0!important;width:36px!important;height:100%!important;opacity:0!important;pointer-events:none!important}.msp-date-calendar:focus-visible{outline:2px solid #244a33;outline-offset:2px}@media(pointer:coarse){.msp-date-calendar{min-width:44px;min-height:44px}}@media print{.msp-date-calendar{display:none}}.shipment-header-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+#scanLabel{min-height:44px;border-radius:6px}
+#scanLabel,.recipient-match .primary{background:#4a9e4a;border-color:#4a9e4a}
+#scanLabel:hover,.recipient-match .primary:hover{background:#2d6e2d;border-color:#2d6e2d}
+.scan-feedback{padding:12px 22px 0}
+.recipient-match{margin-top:12px;padding:12px;background:var(--pale);border-radius:8px}
+.recipient-match label{margin-top:8px}
+.recipient-comparison{width:100%;table-layout:fixed;white-space:normal;margin:8px 0}
+.recipient-comparison th,.recipient-comparison td{white-space:normal;overflow-wrap:anywhere;padding:6px}
+.recipient-comparison select{font-size:inherit;min-width:0;padding:4px}
+</style>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MSP Coffee · Courier and Tracking</title>
 <style>
@@ -88,7 +98,40 @@ h1{font-family:'Cormorant Garamond',Georgia,serif;color:var(--forest);font-weigh
 <div class="breadcrumb">Employee Portal &nbsp; / &nbsp; Ramesh &nbsp; / &nbsp; Courier and Tracking</div>
 <div class="heading"><div><h1>Courier and Tracking</h1><p>From dispatch to delivery. Every package, in one place.</p></div><div class="no-print"><button class="button primary" id="printReport" type="button">Print / Save PDF</button> <button class="button" id="export"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Export filtered CSV</button></div></div>
 <div class="stats"><div class="stat"><div><label>Total shipments</label><strong id="total">0</strong></div><span class="symbol">▣</span></div><div class="stat"><div><label>Dispatched</label><strong id="dispatched">0</strong></div><span class="symbol">↗</span></div><div class="stat"><div><label>Delivered</label><strong id="delivered">0</strong></div><span class="symbol">✓</span></div><div class="stat"><div><label>Needs attention</label><strong id="attention">0</strong></div><span class="symbol" style="background:#fbf1df;color:#997528">!</span></div></div>
-<section class="card"><div class="cardhead"><div><h2>Upload tracking sheet</h2><p>Upload a courier receipt or consignment sheet to fill the form automatically.</p></div><button type="button" class="button primary" id="uploadTracking">↑ Upload tracking sheet</button></div><div style="padding:16px 22px"><input type="file" id="trackingSheet" accept="image/png,image/jpeg,image/webp,application/pdf" hidden><p id="uploadStatus" role="status">PDF, JPG, PNG or WebP · Up to 4 MB · One shipment per upload</p><div class="hint">Review extracted details before saving. The selected sheet is read securely and attached as a receipt when you save.</div><details style="margin-top:12px" id="extractedPanel" hidden><summary>Review text read from the sheet</summary><textarea id="extractedText" aria-label="Text read from tracking sheet" style="margin-top:10px;min-height:130px"></textarea></details></div></section><form class="card" id="shipmentForm"><div class="cardhead"><div><h2 id="formTitle">New shipment</h2><p>Enter the recipient and dispatch details below.</p></div><span class="saved">✓ &nbsp; Remember recipients for next time</span></div><div class="formbody"><section><div class="sectionlabel">01 &nbsp; Recipient details</div><div class="grid"><div class="field full"><label for="recipientName">Recipient name *</label><input id="recipientName" name="recipientName" autocomplete="off" placeholder="Start typing a name…" required aria-controls="suggestions" aria-expanded="false"><div id="suggestions" class="suggestions" hidden></div><div class="hint" id="recipientHint">Start typing to find saved recipients, or enter a new name.</div><div class="recipientactions" id="recipientActions" hidden><button type="button" class="linkbtn" id="newRecipient">Use as a new recipient</button><label style="font-size:11px;font-weight:400;margin:0"><input id="updateRecipient" type="checkbox" style="width:auto;min-height:0"> Update saved contact with these details</label></div></div><div><label for="phone">Phone number</label><input id="phone" name="phone" type="tel" placeholder="Recipient’s contact number" maxlength="30"></div><div><label for="city">City / town</label><input id="city" name="city" placeholder="e.g. Chennai"></div><div class="full"><label for="address">Delivery address</label><textarea id="address" name="address" placeholder="Street address, area, state and PIN code"></textarea></div></div><div class="addressnote">Saved contacts appear as you type. Choose by address and phone when names match.</div></section>
+<section class="card"><div class="cardhead"><div><h2>Upload tracking sheet</h2><p>Upload a courier receipt or consignment sheet to fill the form automatically.</p></div><button type="button" class="button primary" id="uploadTracking" disabled>↑ Upload tracking sheet</button></div></section>
+<form class="card" id="shipmentForm">
+<div class="cardhead">
+  <div><h2 id="formTitle">New shipment</h2><p>Enter the recipient and dispatch details below.</p></div>
+  <div class="shipment-header-actions">
+    <button type="button" class="button primary" id="scanLabel" disabled aria-describedby="scanFormats">↑ Scan Shipping Label</button>
+    <span class="saved">✓ &nbsp; Remember recipients for next time</span>
+  </div>
+</div>
+<div class="scan-feedback">
+  <input type="file" id="trackingSheet" accept="image/png,image/jpeg,image/webp,application/pdf" hidden>
+  <p class="hint" id="scanFormats">PDF, JPG, PNG or WebP · Up to 4 MB · One shipment per upload</p>
+  <p id="uploadStatus" role="status"></p>
+  <details style="margin-top:12px" id="extractedPanel" hidden>
+    <summary>Review text read from the document</summary>
+    <textarea id="extractedText" aria-label="Text read from the document" readonly style="margin-top:10px;min-height:130px"></textarea>
+  </details>
+</div>
+<div class="formbody"><section><div class="sectionlabel">01 &nbsp; Recipient details</div><div class="grid"><div class="field full"><label for="recipientName">Recipient name *</label><input id="recipientName" name="recipientName" autocomplete="off" placeholder="Start typing a name…" required aria-controls="suggestions" aria-expanded="false"><div id="suggestions" class="suggestions" hidden></div><div class="hint" id="recipientHint">Start typing to find saved recipients, or enter a new name.</div><div class="recipientactions" id="recipientActions" hidden><button type="button" class="linkbtn" id="newRecipient">Use as a new recipient</button><label style="font-size:11px;font-weight:400;margin:0"><input id="updateRecipient" type="checkbox" style="width:auto;min-height:0"> Update saved contact with these details</label></div>
+<div class="recipient-match" id="recipientMatch" hidden>
+  <strong>Saved recipient found</strong>
+  <p class="hint">Merging updates the saved contact when you save this shipment. Past shipments keep their original details.</p>
+  <label for="matchedContact">Choose the saved contact to compare</label>
+  <select id="matchedContact"></select>
+  <table class="recipient-comparison">
+    <thead><tr><th scope="col">Field</th><th scope="col">Saved</th><th scope="col">Scanned</th><th scope="col">Use for merge</th></tr></thead>
+    <tbody id="recipientComparison"></tbody>
+  </table>
+  <div class="shipment-header-actions">
+    <button type="button" class="button" id="shipmentOnly">Edit this shipment only</button>
+    <button type="button" class="button primary" id="mergeRecipient">Merge and continue</button>
+    <button type="button" class="button" id="separateRecipient">Use as a new recipient</button>
+  </div>
+</div></div><div><label for="phone">Phone number</label><input id="phone" name="phone" type="tel" placeholder="Recipient’s contact number" maxlength="30"></div><div><label for="city">City / town</label><input id="city" name="city" placeholder="e.g. Chennai"></div><div class="full"><label for="address">Delivery address</label><textarea id="address" name="address" placeholder="Street address, area, state and PIN code"></textarea></div></div><div class="addressnote">Saved contacts appear as you type. Choose by address and phone when names match.</div></section>
 <section><div class="sectionlabel">02 &nbsp; Dispatch details</div><div class="grid"><div><label for="courier">Courier company *</label><select id="courier" name="courier" required><option value="">Select courier</option><option>Professional Courier</option><option>DTDC</option><option>DHL</option><option>MSS (Mettur Transport)</option><option>VRL</option><option>Hand delivered</option><option>Other</option></select></div><div><label for="tracking">Tracking / consignment number <span id="trackingRequired"></span></label><input id="tracking" name="tracking" placeholder="Enter tracking number" maxlength="100"></div><div class="full" id="otherField" hidden><label for="otherCourier">Courier company name *</label><input id="otherCourier" name="otherCourier" placeholder="Enter company name"></div><div><label for="sent">Date sent *</label><input type="date" id="sent" name="sent" min="2025-04-01" required></div><div><label for="status">Shipment status</label><select id="status" name="status"><option>Pending</option><option>Dispatched</option><option>Delivered</option><option>Delayed</option><option>Returned</option><option>Not recorded</option></select></div><div><label for="expected">Expected delivery</label><input type="date" id="expected" name="expected"></div><div><label for="cost">Package cost incl. GST (₹)</label><input type="number" id="cost" name="cost" placeholder="0.00" min="0" step="0.01"></div><div class="full"><label for="onBehalfOf">Sent on behalf of</label><select id="onBehalfOf"><option value="">Select a person or estate</option><option>Driver</option><option>MR.Mohan Rajes ( ME )</option><option>Mr. Ashok Mohan Rajes ( ME )</option><option>Mr. Navin Mohan Rajes ( ME )</option><option>Mr. Kamalesh ( GE)</option><option>Mrs. Vickneswari Mohan Rajes ( ME)</option><option>Mrs. Gowri Pandayanathan ( GE)</option><option>Mr. Pandayanathan ( GE)</option><option>Moganad Estate</option><option>Stanmore Estate</option><option>MSP Coffee</option><option>Manager ( MSP Coffee )</option><option>MSP Coffee Curing</option><option value="__other__">Other — enter a name</option></select><div id="otherSenderField" hidden style="margin-top:10px"><label for="otherSender">Other person or estate *</label><input id="otherSender" maxlength="500" placeholder="Enter another name"></div><div class="hint">From 1 November, record the requesting person or estate before marking a courier parcel dispatched.</div></div><div class="full" id="deliveredByField" hidden><label for="deliveredBy">Hand delivered by *</label><input id="deliveredBy" list="deliveryNames" placeholder="Enter the person’s name"><datalist id="deliveryNames"></datalist></div><div><label for="invoiceNumber">Receipt / invoice number</label><input id="invoiceNumber" name="invoiceNumber" maxlength="100" placeholder="e.g. INV-1048"></div><div><label for="paymentStatus">Payment status</label><select id="paymentStatus" name="paymentStatus"><option>Unpaid</option><option>Paid</option><option value="Not recorded">Not recorded</option></select></div><div class="full" id="reviewField" hidden><label><input type="checkbox" id="reviewed" style="width:auto;min-height:0"> I have checked this imported recipient and original register entry</label></div><div class="full"><label for="contents">Package contents / notes</label><input id="contents" name="contents" placeholder="e.g. Coffee samples · 2 kg"></div><div class="full"><label for="receipt">Receipt / consignment photo <span class="hint">(optional)</span></label><input id="receipt" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"><div class="hint">PDF, JPG, PNG or WebP · Up to 4 MB · Receipts are stored privately.</div></div></div></section></div><div id="error" class="error" role="alert" hidden></div><div style="padding:14px 22px;border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="button" id="printPackageLabel">Print sender name and address</button><button type="button" class="button" id="openCourierTicket">Open a ticket</button></div><div class="formfooter"><p>* Required fields · Tracking required for courier dispatches; person’s name required for hand delivery</p><div><button type="button" class="button" id="clear">Clear</button> <button class="button primary" id="save">＋ &nbsp; Save shipment</button></div></div></form>
 <div class="print-only"><h1>MSP Coffee · Courier Accounts Statement</h1><p id="printPeriod"></p><small id="printStamp"></small><p>Accounts verification · Verify against original receipts. Blank costs are not treated as zero.</p></div><div class="notice no-print"><strong>Monthly courier bills</strong> · November dispatches will be checked against monthly invoices from 5 December. <a class="button small" href="/employee-portal/ramesh/courier-tracking/reconciliation" target="_top">Bills & reconciliation →</a></div><section class="card" id="shipmentHistory"><div class="cardhead"><div><h2>Shipment history <span class="hint" id="historyCount"></span></h2><p>Newest entries first. Open a shipment to update its status.</p></div><div class="toolbar"><div><label for="fromDate">From date</label><input id="fromDate" type="date" min="2025-04-01" aria-describedby="dateRangeHint dateRangeError"></div><div><label for="toDate">To date</label><input id="toDate" type="date" min="2025-04-01" aria-describedby="dateRangeHint dateRangeError"></div><select id="courierFilter" aria-label="Filter by courier"><option value="">All couriers</option></select><select id="paymentFilter" aria-label="Filter by payment status"><option value="">All payments</option><option>Paid</option><option>Unpaid</option><option value="Not recorded">Not recorded</option></select><select id="reviewFilter" aria-label="Filter by review status"><option value="">All records</option><option value="review">Needs recipient review</option></select><button type="button" class="button small" id="clearFilters">Clear filters</button><input id="search" type="search" placeholder="Search name, courier, tracking…" aria-label="Search shipments"><select id="filter" aria-label="Filter by shipment status"><option value="">All statuses</option><option>Pending</option><option>Dispatched</option><option>Delivered</option><option>Delayed</option><option>Returned</option><option>Not recorded</option></select></div></div><p id="dateRangeHint" class="hint" style="padding:0 22px 12px">Records from 1 April 2025 onward. Filter by date sent; both dates are included. Clear filters returns to this starting date.</p><p id="dateRangeError" class="error" role="alert" hidden>Use dates from 1 April 2025 onward, with From date on or before To date.</p><div class="report-summary" aria-live="polite"><strong id="reportTotal"></strong><span id="reportMissing"></span><span>Based on date sent · Costs include GST · ₹</span></div><div class="tablewrap"><table><thead><tr><th>Recipient</th><th>Courier / tracking</th><th>Date sent</th><th>Expected delivery</th><th>Status</th><th>Cost incl. GST</th><th>Sent on behalf of / By</th><th>Receipt / invoice</th><th>Payment</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table><div id="empty" class="empty" hidden>No shipments match your search.</div></div><div class="tablefoot"><span id="count"></span><span>Manual status updates</span></div><div class="print-only print-signatures"><span>Prepared by: ____________________</span><span>Verified by: ____________________</span><span>Date: ____________________</span></div></section>
 <section class="card no-print" id="courierFollowups"><div class="cardhead"><div><h2>Package follow-up tickets</h2><p id="courierTicketCount">Loading tickets…</p></div><div style="display:flex;gap:10px"><select id="courierTicketFilter" aria-label="Filter follow-up tickets"><option value="active">Open and following up</option><option>Open</option><option>Following up</option><option>Resolved</option><option value="all">All tickets</option></select><button type="button" class="button small" id="ticketRetry">Retry</button></div></div><p id="courierTicketLoadError" role="alert" class="error" hidden></p><div id="courierTicketList" style="padding:0 22px 18px"></div></section>
@@ -99,6 +142,14 @@ h1{font-family:'Cormorant Garamond',Georgia,serif;color:var(--forest);font-weigh
 'use strict';
 const $=id=>document.getElementById(id);
 let recipients=[],shipments=[];
+let scanMode = 'trackingSheet';
+let scannedRecipient = null;
+const recipientFields = [
+ {field:'recipientName', contact:'name', label:'Name'},
+ {field:'phone', contact:'phone', label:'Phone number'},
+ {field:'city', contact:'city', label:'City / town'},
+ {field:'address', contact:'address', label:'Delivery address'},
+];
 let selectedRecipient=null,editingId=null,timer,newId=null;let saving=false,loading=false;const money=v=>(v===''||v==null)?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(Number(v));
 const labelDate=v=>v?window.MSPDates.formatDate(new Date(v+'T12:00:00')):'—';
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3200)}
@@ -111,14 +162,20 @@ async function copy(text){try{await navigator.clipboard.writeText(text);toast('T
 function details(s){$('detailText').textContent=[s.recipientName,s.phone,s.address,s.city,'',s.courier,'Tracking: '+(s.tracking||'Not entered'),'Status: '+s.status,'Sent: '+labelDate(s.sent),'Expected: '+labelDate(s.expected),'Cost incl. GST: '+money(s.cost),'Receipt / invoice: '+(s.invoiceNumber||'—'),'Payment: '+(s.paymentStatus||'Not recorded'),'Contents: '+(s.contents||'—'),'Sent on behalf of: '+(s.onBehalfOf||'—'),'Hand delivered by: '+(s.deliveredBy||'—'),'Register entered by: '+(s.registerBy||'—'),'Receipt: '+(s.receiptPath?'Attached':'None'),'Source: '+(s.sourceRef||'Manual entry'),'Original register note: '+(s.sourceNotes||'—')].join('\n');$('details').showModal()}
 function hideSuggestions(){$('suggestions').hidden=true;$('recipientName').setAttribute('aria-expanded','false')}
 function choose(r){selectedRecipient=r.id;$('recipientName').value=r.name;$('phone').value=r.phone;$('address').value=r.address;$('city').value=r.city;$('recipientHint').textContent='✓ Saved recipient selected. Address and phone filled in.';$('recipientActions').hidden=false;hideSuggestions()}
-function suggest(){selectedRecipient=null;$('recipientActions').hidden=true;$('recipientHint').textContent='Choose a matching contact, or continue typing to add a new recipient.';const q=$('recipientName').value.trim().toLowerCase();const matches=q?recipients.filter(r=>r.name.toLowerCase().includes(q)).slice(0,8):[];$('suggestions').replaceChildren();matches.forEach(r=>{const b=document.createElement('button');b.type='button';const strong=document.createElement('strong');strong.textContent=r.name;const small=document.createElement('small');small.textContent=[r.city,r.phone,r.address].filter(Boolean).join(' · ');b.append(strong,small);b.onclick=()=>choose(r);$('suggestions').append(b)});$('suggestions').hidden=!matches.length;$('recipientName').setAttribute('aria-expanded',String(!!matches.length))}
-$('recipientName').addEventListener('input',suggest);$('recipientName').addEventListener('keydown',e=>{if(e.key==='Escape')hideSuggestions();if(e.key==='ArrowDown'&&!$('suggestions').hidden){e.preventDefault();$('suggestions').querySelector('button')?.focus()}});document.addEventListener('click',e=>{if(!e.target.closest('.field'))hideSuggestions()});$('newRecipient').onclick=()=>{selectedRecipient=null;$('recipientActions').hidden=true;$('recipientHint').textContent='This will be saved as a separate recipient.'};
+function suggest(){selectedRecipient=null;$('updateRecipient').checked=false;$('recipientActions').hidden=true;$('recipientHint').textContent='Choose a matching contact, or continue typing to add a new recipient.';const q=$('recipientName').value.trim().toLowerCase();const matches=q?recipients.filter(r=>r.name.toLowerCase().includes(q)).slice(0,8):[];$('suggestions').replaceChildren();matches.forEach(r=>{const b=document.createElement('button');b.type='button';const strong=document.createElement('strong');strong.textContent=r.name;const small=document.createElement('small');small.textContent=[r.city,r.phone,r.address].filter(Boolean).join(' · ');b.append(strong,small);b.onclick=()=>choose(r);$('suggestions').append(b)});$('suggestions').hidden=!matches.length;$('recipientName').setAttribute('aria-expanded',String(!!matches.length))}
+$('recipientName').addEventListener('input',()=>{
+ if (scannedRecipient) {
+  if (norm($('recipientName').value) === norm(scannedRecipient.recipientName)) return;
+  clearRecipientMatch();
+ }
+ suggest();
+});$('recipientName').addEventListener('keydown',e=>{if(e.key==='Escape')hideSuggestions();if(e.key==='ArrowDown'&&!$('suggestions').hidden){e.preventDefault();$('suggestions').querySelector('button')?.focus()}});document.addEventListener('click',e=>{if(!e.target.closest('.field'))hideSuggestions()});$('newRecipient').onclick=()=>{selectedRecipient=null;$('updateRecipient').checked=false;$('recipientActions').hidden=true;$('recipientHint').textContent='This will be saved as a separate recipient.'};
 function setSender(value){const known=[...$('onBehalfOf').options].some(o=>o.value===value&&value!=='__other__');$('onBehalfOf').value=value?(known?value:'__other__'):'';$('otherSender').value=value&&!known?value:'';}
 $('onBehalfOf').onchange=()=>{updateFields();if($('onBehalfOf').value==='__other__')$('otherSender').focus()};
 function updateFields(){const customSender=$('onBehalfOf').value==='__other__';$('otherSenderField').hidden=!customSender;$('otherSender').required=customSender;const other=$('courier').value==='Other';$('otherField').hidden=!other;$('otherCourier').required=other;$('tracking').required=$('status').value==='Dispatched'&&$('courier').value!=='Hand delivered';$('deliveredByField').hidden=$('courier').value!=='Hand delivered';const previous=shipments.find(s=>s.id===editingId);const historicalPersonMissing=previous?.sourceRef&&previous.courier==='Hand delivered'&&!previous.deliveredBy&&$('status').value==='Not recorded';$('deliveredBy').required=!$('deliveredByField').hidden&&!historicalPersonMissing;$('trackingRequired').textContent=$('tracking').required?'*':'';const operational=$('sent').value>='2026-11-01'&&$('status').value==='Dispatched'&&$('courier').value!=='Hand delivered';for(const key of ['address','city','onBehalfOf'])$(key).required=operational}
 $('courier').onchange=updateFields;$('status').onchange=updateFields;$('sent').onchange=updateFields;
-function reset(){$('shipmentForm').reset();$('extractedPanel').hidden=true;$('extractedText').value='';$('uploadStatus').textContent='PDF, JPG, PNG or WebP · Up to 4 MB · One shipment per upload';selectedRecipient=null;editingId=null;newId=null;$('reviewField').hidden=true;$('sent').value=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('formTitle').textContent='New shipment';$('save').textContent='＋ Save shipment';$('clear').textContent='Clear';$('error').hidden=true;$('recipientActions').hidden=true;$('recipientHint').textContent='Start typing to find saved recipients, or enter a new name.';hideSuggestions();updateFields()}
-function edit(s){reset();editingId=s.id;selectedRecipient=s.recipientId;['recipientName','phone','city','address','tracking','sent','status','expected','cost','contents','invoiceNumber','paymentStatus','onBehalfOf','deliveredBy'].forEach(k=>$(k).value=s[k]??'');setSender(s.onBehalfOf||'');const known=[...$('courier').options].some(o=>o.value===s.courier);$('courier').value=known?s.courier:'Other';$('otherCourier').value=known?'':s.courier;updateFields();$('recipientActions').hidden=false;$('recipientHint').textContent='Shipment address is preserved. Updating a contact is optional.';$('reviewField').hidden=!s.reviewRequired;$('formTitle').textContent='Edit shipment';$('save').textContent='Save changes';$('clear').textContent='Cancel edit';$('shipmentForm').scrollIntoView({behavior:'smooth',block:'start'})}
+function reset(){$('shipmentForm').reset();clearRecipientMatch();$('scanLabel').hidden=false;$('extractedPanel').hidden=true;$('extractedText').value='';$('uploadStatus').textContent='';selectedRecipient=null;editingId=null;newId=null;$('reviewField').hidden=true;$('sent').value=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('formTitle').textContent='New shipment';$('save').textContent='＋ Save shipment';$('clear').textContent='Clear';$('error').hidden=true;$('recipientActions').hidden=true;$('recipientHint').textContent='Start typing to find saved recipients, or enter a new name.';hideSuggestions();updateFields()}
+function edit(s){if(loading)return;reset();editingId=s.id;$('scanLabel').hidden=true;selectedRecipient=s.recipientId;['recipientName','phone','city','address','tracking','sent','status','expected','cost','contents','invoiceNumber','paymentStatus','onBehalfOf','deliveredBy'].forEach(k=>$(k).value=s[k]??'');setSender(s.onBehalfOf||'');const known=[...$('courier').options].some(o=>o.value===s.courier);$('courier').value=known?s.courier:'Other';$('otherCourier').value=known?'':s.courier;updateFields();$('recipientActions').hidden=false;$('recipientHint').textContent='Shipment address is preserved. Updating a contact is optional.';$('reviewField').hidden=!s.reviewRequired;$('formTitle').textContent='Edit shipment';$('save').textContent='Save changes';$('clear').textContent='Cancel edit';$('shipmentForm').scrollIntoView({behavior:'smooth',block:'start'})}
 const norm=s=>s.trim().toLowerCase().replace(/\s+/g,' ');
 async function api(url,options){
  const response=await fetch(url,{credentials:'same-origin',...options});
@@ -131,6 +188,11 @@ async function loadRecords(){
 }
 $('shipmentForm').onsubmit=async e=>{
  e.preventDefault();if(saving||loading)return;$('error').hidden=true;
+ if (scannedRecipient) {
+  showError('Choose how to use the saved recipient before saving.');
+  $('matchedContact').focus();
+  return;
+ }
  const values={};['recipientName','phone','city','address','tracking','sent','status','expected','cost','contents','invoiceNumber','paymentStatus','onBehalfOf','deliveredBy'].forEach(k=>values[k]=$(k).value.trim());
  if(values.onBehalfOf==='__other__')values.onBehalfOf=$('otherSender').value.trim();
  const previous=shipments.find(s=>s.id===editingId);
@@ -154,16 +216,108 @@ $('shipmentForm').onsubmit=async e=>{
  finally{saving=false;$('save').disabled=false;$('clear').disabled=false}
 };
 $('clear').onclick=reset;$('search').oninput=render;$('filter').onchange=render;$('closeDetails').onclick=()=>$('details').close();
+function clearRecipientMatch() {
+ scannedRecipient = null;
+ $('recipientMatch').hidden = true;
+ $('recipientComparison').replaceChildren();
+ $('matchedContact').replaceChildren();
+}
+function compareRecipient() {
+ const contact = recipients.find(r => r.id === $('matchedContact').value);
+ const rows = recipientFields.map(({field, contact: key, label}) => {
+  const saved = contact[key] || '';
+  const scanned = scannedRecipient[field] || '';
+  const row = document.createElement('tr');
+  const heading = document.createElement('th');
+  heading.scope = 'row';
+  heading.textContent = label;
+  row.append(heading);
+  const savedCell = document.createElement('td');
+  savedCell.textContent = saved || '—';
+  const scannedCell = document.createElement('td');
+  scannedCell.textContent = scanned || '—';
+  const choiceCell = document.createElement('td');
+  const choice = document.createElement('select');
+  choice.dataset.field = field;
+  choice.setAttribute('aria-label', label + ' to use for merge');
+  if (saved) choice.add(new Option('Saved', saved));
+  if (scanned && scanned !== saved) choice.add(new Option('Scanned', scanned));
+  if (!choice.options.length) choice.add(new Option('Blank', ''));
+  choiceCell.append(choice);
+  row.append(savedCell, scannedCell, choiceCell);
+  return row;
+ });
+ $('recipientComparison').replaceChildren(...rows);
+}
+function showRecipientMatch(fields) {
+ const name = norm(fields.recipientName || '');
+ const matches = name ? recipients.filter(r => norm(r.name || '') === name) : [];
+ if (!matches.length) return;
+ scannedRecipient = fields;
+ $('recipientMatch').hidden = false;
+ $('matchedContact').replaceChildren(...matches.map(r =>
+  new Option([r.name, r.phone, r.city, r.address].filter(Boolean).join(' · '), r.id)
+ ));
+ compareRecipient();
+}
+function finishRecipientMatch(merge) {
+ selectedRecipient = $('matchedContact').value;
+ if (merge) {
+  for (const choice of $('recipientComparison').querySelectorAll('select')) {
+   $(choice.dataset.field).value = choice.value;
+  }
+ }
+ $('updateRecipient').checked = merge;
+ $('recipientActions').hidden = false;
+ $('recipientHint').textContent = merge
+  ? 'Saving this shipment will also update the saved recipient for future shipments.'
+  : 'Edits will apply to this shipment only.';
+ clearRecipientMatch();
+ $('error').hidden = true;
+ $('recipientName').focus();
+}
+$('matchedContact').onchange = compareRecipient;
+$('shipmentOnly').onclick = () => finishRecipientMatch(false);
+$('mergeRecipient').onclick = () => finishRecipientMatch(true);
+$('separateRecipient').onclick = () => {
+ clearRecipientMatch();
+ $('newRecipient').click();
+ $('error').hidden = true;
+ $('recipientName').focus();
+};
+
+function chooseScanFile(mode) {
+ if (loading || saving || (mode === 'shippingLabel' && editingId)) return;
+ if (scannedRecipient) {
+  $('uploadStatus').textContent = 'Choose how to use the saved recipient before scanning another label.';
+  $('matchedContact').focus();
+  return;
+ }
+ scanMode = mode;
+ $('trackingSheet').click();
+}
 function csv(v){let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'}
 $('export').onclick=()=>{if(!validDateRange())return toast('From date must be on or before To date.');const list=filteredShipments();if(!list.length)return toast('No shipments match these filters');const cols=['recipientName','phone','address','city','courier','tracking','sent','expected','status','cost','contents','invoiceNumber','paymentStatus','onBehalfOf','deliveredBy','sourceRef','reviewRequired'];const data=[cols.map(csv).join(','),...list.map(s=>cols.map(k=>csv(k==='sent'||k==='expected'?labelDate(s[k]):s[k])).join(','))].join('\r\n');const blob=new Blob(['\uFEFF'+data],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='msp-courier-'+($('fromDate').value||'beginning')+'-to-'+($('toDate').value||'latest')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-$('uploadTracking').onclick=()=>$('trackingSheet').click();
+$('uploadTracking').onclick = () => chooseScanFile('trackingSheet');
+$('scanLabel').onclick = () => chooseScanFile('shippingLabel');
 $('trackingSheet').onchange=async()=>{
  const file=$('trackingSheet').files[0];if(!file)return;
- if(file.size>4*1024*1024){$('uploadStatus').textContent='Choose a file no larger than 4 MB.';return}
- if(['recipientName','tracking','address'].some(k=>$(k).value)&&!confirm('Replace fields identified in this sheet? Fields not found will remain unchanged.'))return;
- loading=true;$('uploadTracking').disabled=true;$('save').disabled=true;$('clear').disabled=true;$('extractedPanel').hidden=true;$('uploadStatus').textContent='Reading '+file.name+'…';
+ $('trackingSheet').value='';
+ const shippingLabel = scanMode === 'shippingLabel';
+ if (!file.size || file.size > 4*1024*1024) {
+  $('uploadStatus').textContent='Choose a non-empty file no larger than 4 MB.';
+  return;
+ }
+ if (['recipientName','tracking','address'].some(k=>$(k).value) &&
+     !confirm('Replace the form fields found in this document?')) return;
+ $('shipmentForm').scrollIntoView({block:'start'});
+ loading=true;$('uploadTracking').disabled=true;$('scanLabel').disabled=true;$('save').disabled=true;$('clear').disabled=true;$('extractedPanel').hidden=true;$('uploadStatus').textContent='Reading '+file.name+'…';
  try{
-  const form=new FormData();form.set('file',file);const result=await api('/api/courier/extract',{method:'POST',body:form});
+  const form=new FormData();form.set('file',file);if(shippingLabel)form.set('mode','shippingLabel');const result=await api('/api/courier/extract',{method:'POST',body:form});
+  const scannedRecipientDetails = shippingLabel && recipientFields.some(({field}) => result.fields[field]);
+  if (scannedRecipientDetails) {
+   for (const {field} of recipientFields) $(field).value = '';
+  }
   let count=0;
   for(const [key,value] of Object.entries(result.fields)){
    if(value===''||value===null)continue;
@@ -173,12 +327,23 @@ $('trackingSheet').onchange=async()=>{
    }else if(key==='onBehalfOf')setSender(value);else if($(key))$(key).value=value;
    count++;
   }
-  if(result.fields.recipientName){selectedRecipient=null;$('recipientActions').hidden=true;hideSuggestions()}
+  if(result.fields.recipientName || scannedRecipientDetails){
+   selectedRecipient=null;
+   $('updateRecipient').checked=false;
+   $('recipientActions').hidden=true;
+   clearRecipientMatch();
+   hideSuggestions();
+   if(shippingLabel)showRecipientMatch(result.fields);
+  }
   updateFields();$('extractedPanel').hidden=false;$('extractedText').value=result.billText||result.notes||'No readable text.';
-  const transfer=new DataTransfer();transfer.items.add(file);$('receipt').files=transfer.files;
-  $('uploadStatus').textContent=count+' fields filled. Review before saving. '+(result.notes||'');
+  if (!shippingLabel) {
+   const transfer=new DataTransfer();transfer.items.add(file);$('receipt').files=transfer.files;
+  }
+  $('uploadStatus').textContent = count
+   ? count + ' fields filled. Review before saving. ' + (result.notes || '')
+   : (result.notes || 'No shipment fields could be read. Try a clearer document or enter the details manually.');
  }catch(error){$('uploadStatus').textContent=error.message||'Reading failed. Enter details manually.'}
- finally{loading=false;$('uploadTracking').disabled=false;$('save').disabled=false;$('clear').disabled=false;$('trackingSheet').value=''}
+ finally{loading=false;$('uploadTracking').disabled=false;$('scanLabel').disabled=false;$('save').disabled=false;$('clear').disabled=false;$('trackingSheet').value=''}
 };
 function validDateRange(){const from=$('fromDate').value,to=$('toDate').value;return (!from||from>='2025-04-01')&&(!to||to>='2025-04-01')&&(!from||!to||from<=to)}
 function dateRangeLabel(){const from=$('fromDate').value||'2025-04-01',to=$('toDate').value;return !validDateRange()?'Invalid date range':from&&to?labelDate(from)+' to '+labelDate(to):from?'From '+labelDate(from):to?'Up to '+labelDate(to):'All dates'}
@@ -209,5 +374,5 @@ $('fromDate').onchange=updateDateRange;$('toDate').onchange=updateDateRange;$('c
 $('clearFilters').onclick=()=>{['toDate','courierFilter','paymentFilter','reviewFilter','filter','search'].forEach(k=>$(k).value='');$('fromDate').value='2025-04-01';updateDateRange()};
 $('printReport').onclick=()=>{if(!validDateRange())return toast('From date must be on or before To date.');render();window.print()};
 window.addEventListener('beforeprint',()=>updateReport(filteredShipments()));
-reset();render();loadRecords().catch(error=>{$('loadError').hidden=false;$('loadError').textContent=error.message+' Reload this page to try again.';$('save').disabled=true;$('uploadTracking').disabled=true});
+reset();render();loadRecords().then(()=>{$('scanLabel').disabled=false;$('uploadTracking').disabled=false}).catch(error=>{$('loadError').hidden=false;$('loadError').textContent=error.message+' Reload this page to try again.';$('save').disabled=true;$('uploadTracking').disabled=true});
 </script><script src="/courier-tools.js"></script></body></html>
