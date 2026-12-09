@@ -190,7 +190,7 @@ td.neg{color:var(--danger);font-weight:700;}
       <div class="theme-row" data-theme="slate"    onclick="applyTheme('slate')">   <div class="tswatch" style="background:#2a3540"></div><span class="tname">Slate</span></div>
     </div>
     <div class="year-badge">☕ Trading Log</div>
-    <button class="btn-new" onclick="openModal()">＋ New Trade</button>
+    <button class="btn-new" id="new-trade" onclick="openModal()" disabled>＋ New Trade</button>
   </div>
 </div>
 
@@ -202,6 +202,14 @@ td.neg{color:var(--danger);font-weight:700;}
 </div>
 
 <div class="main">
+
+  <div class="section-header">
+    <p id="trade-register-status" role="status" aria-live="polite">Loading shared trades…</p>
+    <div>
+      <button class="btn btn-secondary" id="import-trades" onclick="importSavedTrades()" hidden>Import saved trades</button>
+      <button class="btn btn-secondary" id="refresh-trades" onclick="refreshTrades()">Refresh trades</button>
+    </div>
+  </div>
 
   <!-- DASHBOARD -->
   <div class="page active" id="page-dashboard">
@@ -241,8 +249,8 @@ td.neg{color:var(--danger);font-weight:700;}
         <option value="Buy">Buy</option>
         <option value="Sell">Sell</option>
       </select>
-      <select class="fsel" id="f-grade" onchange="renderTable()"><option value="">All Grades</option></select>
-      <select class="fsel" id="f-status" onchange="renderTable()">
+      <select class="fsel" id="filter-grade" onchange="renderTable()"><option value="">All Grades</option></select>
+      <select class="fsel" id="filter-status" onchange="renderTable()">
         <option value="">All Status</option>
         <option value="Completed">Completed</option>
         <option value="Pending">Pending</option>
@@ -371,11 +379,12 @@ td.neg{color:var(--danger);font-weight:700;}
         </div>
 
         <input type="hidden" id="f-edit-id" value="">
+        <p id="trade-form-status" role="alert"></p>
       </form>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="document.getElementById('trade-form').requestSubmit()">💾 Save Trade</button>
+      <button class="btn btn-primary" id="save-trade" onclick="document.getElementById('trade-form').requestSubmit()">💾 Save Trade</button>
     </div>
   </div>
 </div>
@@ -409,28 +418,93 @@ function tick(){
 }
 setInterval(tick,1000);tick();
 
-// ── LAST UPDATED ──
-function getUpd(){return localStorage.getItem('msp_trade_upd')||'No trades yet';}
-function setUpd(){
-  const s=new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
-  localStorage.setItem('msp_trade_upd',s);document.getElementById('last-upd-val').textContent=s;
-}
-
 // ── DATA ──
-function loadData(){try{return JSON.parse(localStorage.getItem('msp_trades')||'null')||getSeed();}catch(e){return getSeed();}}
-function getSeed(){
-  return [
-    {id:'seed1',serial:1,date:'',type:'Buy',company:'',grade:'Arabica Plantation A',qty:1000,rate:780,base:780000,gstRate:5,gstAmt:39000,total:819000,status:'Completed',notes:''},
-    {id:'seed2',serial:2,date:'',type:'Sell',company:'',grade:'Arabica Plantation A',qty:1000,rate:860,base:860000,gstRate:5,gstAmt:43000,total:903000,status:'Completed',notes:''},
-  ];
+const tradeApi='/api/b2b-trades';
+let trades=[];
+let busy=false;
+let newTradeId='';
+
+function savedBrowserTrades(){
+  try {
+    const saved=JSON.parse(localStorage.getItem('msp_trades')||'[]');
+    const imported=new Set(JSON.parse(localStorage.getItem('msp_trades_imported')||'[]'));
+    return Array.isArray(saved) ? saved.filter(trade=>/^\d{13}$/.test(trade?.id)&&!imported.has(trade.id)) : [];
+  } catch {
+    return [];
+  }
 }
-function persist(d){localStorage.setItem('msp_trades',JSON.stringify(d));setUpd();}
-let trades=loadData();
+function registerStatus(message){
+  document.getElementById('trade-register-status').textContent=message;
+}
+async function tradeRequest(url,options){
+  const response=await fetch(url,{cache:'no-store',...options});
+  const body=await response.json().catch(()=>null);
+  if(!response.ok||!body)throw new Error(body?.error||'Could not connect to the shared trade register.');
+  return body;
+}
+function sendTrades(payload){
+  return tradeRequest(tradeApi,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+  });
+}
+async function refreshTrades(successMessage=''){
+  if(busy)return;
+  busy=true;
+  document.getElementById('refresh-trades').disabled=true;
+  try {
+    const result=await tradeRequest(tradeApi);
+    trades=result.trades;
+    renderAll();
+    const latest=trades.reduce((last,trade)=>trade.updatedAt>last?trade.updatedAt:last,'');
+    document.getElementById('last-upd-val').textContent=window.MSPDates.formatDateTime(latest,'No trades yet');
+    document.getElementById('new-trade').disabled=false;
+    const count=savedBrowserTrades().length;
+    document.getElementById('import-trades').hidden=count===0;
+    registerStatus(count
+      ? `${count} ${count===1?'trade is':'trades are'} still saved on this browser. Import to share ${count===1?'it':'them'}.`
+      : successMessage);
+  } catch {
+    registerStatus(successMessage
+      ? `${successMessage} Select Refresh trades to update this view.`
+      : 'Could not load shared trades. Select Refresh trades to try again.');
+  } finally {
+    busy=false;
+    document.getElementById('refresh-trades').disabled=false;
+  }
+}
+async function importSavedTrades(){
+  const pending=savedBrowserTrades();
+  if(busy||!pending.length)return;
+  busy=true;
+  const button=document.getElementById('import-trades');
+  button.disabled=true;
+  registerStatus('Importing saved trades…');
+  try {
+    const imported=new Set(JSON.parse(localStorage.getItem('msp_trades_imported')||'[]'));
+    for(let start=0;start<pending.length;start+=100){
+      const batch=pending.slice(start,start+100);
+      await sendTrades({action:'import',trades:batch});
+      batch.forEach(trade=>imported.add(trade.id));
+      localStorage.setItem('msp_trades_imported',JSON.stringify([...imported]));
+    }
+  } catch {
+    registerStatus('Import stopped. Select Import saved trades to retry.');
+    return;
+  } finally {
+    busy=false;
+    button.disabled=false;
+  }
+  await refreshTrades('Saved trades imported.');
+}
 
 // ── HELPERS ──
 function fINR(v){if(v===null||v===undefined||isNaN(v))return'—';return'₹'+Number(v).toLocaleString('en-IN',{maximumFractionDigits:0});}
 function fN(v,d=2){if(v===null||v===undefined||isNaN(v))return'—';return Number(v).toLocaleString('en-IN',{maximumFractionDigits:d});}
-function fD(d){if(!d)return'—';const[y,m,dd]=d.split('-');return`${dd}/${m}/${y}`;}
+function fD(d){return window.MSPDates.formatDate(d);}
+function escapeHTML(value){
+  const entities={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+  return String(value).replace(/[&<>"']/g,char=>entities[char]);
+}
 function typePill(t){return`<span class="pill ${t==='Buy'?'pill-buy':'pill-sell'}">${t==='Buy'?'📥':'📤'} ${t}</span>`;}
 function statusPill(s){const m={Completed:'pill-done',Pending:'pill-pend',Cancelled:'pill-cancel'};return`<span class="pill ${m[s]||'pill-pend'}">${s}</span>`;}
 function getGrade(){ const g=document.getElementById('f-grade').value,c=document.getElementById('f-grade-custom').value.trim(); return(g==='Other / Custom'&&c)?c:g||c; }
@@ -456,6 +530,8 @@ function setType(t){
 
 // ── MODAL ──
 function openModal(id=null){
+  if(busy)return;
+  document.getElementById('trade-form-status').textContent='';
   document.getElementById('modal-overlay').classList.add('open');
   if(id!==null){
     const o=trades.find(x=>x.id===id);if(!o)return;
@@ -477,54 +553,78 @@ function openModal(id=null){
     calcTrade();
   } else {
     document.getElementById('modal-title').textContent='➕ Record New Trade';
+    const dateInput=document.getElementById('f-date');
+    const today=fD(new Date());
+    dateInput.defaultValue=today;
     document.getElementById('trade-form').reset();
+    dateInput.value=window.MSPDates.parseAppDate(today);
+    newTradeId=crypto.randomUUID();
     document.getElementById('f-edit-id').value='';
     document.getElementById('f-gst-rate').value='5';
     setType('Buy');
     ['f-base','f-gst-amt','f-total'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-    // default date to today
-    document.getElementById('f-date').value=new Date().toISOString().slice(0,10);
   }
 }
-function closeModal(){document.getElementById('modal-overlay').classList.remove('open');}
+function closeModal(){if(!document.getElementById('save-trade').disabled)document.getElementById('modal-overlay').classList.remove('open');}
 function closeOut(e){if(e.target===document.getElementById('modal-overlay'))closeModal();}
 
 // ── SAVE ──
-function saveTrade(e){
+async function saveTrade(e){
   e.preventDefault();
+  if(busy)return;
   const qty=parseFloat(document.getElementById('f-qty').value)||0;
   const rate=parseFloat(document.getElementById('f-rate').value)||0;
   const gstRate=parseFloat(document.getElementById('f-gst-rate').value)||0;
-  const base=qty*rate, gstAmt=base*(gstRate/100), total=base+gstAmt;
+  const editId=document.getElementById('f-edit-id').value;
   const obj={
+    id:editId||newTradeId,
     date:document.getElementById('f-date').value,
     type:document.getElementById('f-type-val').value,
     company:document.getElementById('f-company').value.trim(),
     grade:getGrade(),
-    qty,rate,base:parseFloat(base.toFixed(2)),
-    gstRate,gstAmt:parseFloat(gstAmt.toFixed(2)),total:parseFloat(total.toFixed(2)),
+    qty,rate,gstRate,
     status:document.getElementById('f-status').value,
     notes:document.getElementById('f-notes').value.trim(),
   };
-  const editId=document.getElementById('f-edit-id').value;
-  if(editId){const idx=trades.findIndex(x=>x.id===editId);if(idx>-1){obj.id=editId;obj.serial=trades[idx].serial;trades[idx]=obj;}}
-  else{obj.id=Date.now().toString();obj.serial=trades.length+1;trades.push(obj);}
-  persist(trades);closeModal();renderAll();
+  busy=true;
+  const button=document.getElementById('save-trade');
+  const status=document.getElementById('trade-form-status');
+  button.disabled=true;
+  status.textContent='Saving trade…';
+  try {
+    await sendTrades({action:editId?'update':'create',trade:obj});
+  } catch(error) {
+    status.textContent=error.message==='Failed to fetch'?'Could not connect. Try saving again.':error.message;
+    return;
+  } finally {
+    busy=false;
+    button.disabled=false;
+  }
+  closeModal();
+  await refreshTrades('Trade saved.');
 }
 
 // ── DELETE ──
-function delTrade(id){
-  if(!confirm('Delete this trade?'))return;
-  trades=trades.filter(x=>x.id!==id);trades.forEach((t,i)=>t.serial=i+1);
-  persist(trades);renderAll();
+async function delTrade(id){
+  if(busy||!confirm('Delete this trade?'))return;
+  busy=true;
+  try {
+    await tradeRequest(tradeApi+'?id='+encodeURIComponent(id),{method:'DELETE'});
+  } catch {
+    registerStatus('Could not remove the trade. Try again.');
+    return;
+  } finally {
+    busy=false;
+  }
+  await refreshTrades('Trade removed.');
 }
 
 // ── ROW HTML ──
 function rowHTML(o,full=true){
   return `<tr>
     <td>${o.serial}</td><td>${fD(o.date)}</td><td>${typePill(o.type)}</td>
-    <td>${o.company||'—'}</td>
-    <td style="max-width:160px;white-space:normal;word-break:break-word;font-size:.76rem">${o.grade||'—'}</td>
+    <td>${escapeHTML(o.company||'—')}</td>
+    <td style="max-width:160px;white-space:normal;word-break:break-word;font-size:.76rem">${escapeHTML(o.grade||'—')}</td>
     <td class="num">${fN(o.qty,2)} kg</td>
     <td class="num">₹${fN(o.rate,2)}</td>
     <td class="num">${fINR(o.base)}</td>
@@ -532,7 +632,7 @@ function rowHTML(o,full=true){
     <td class="num">${fINR(o.gstAmt)}</td>
     <td class="num" style="font-weight:800">${fINR(o.total)}</td>
     <td>${statusPill(o.status||'Pending')}</td>
-    ${full?`<td style="max-width:140px;white-space:normal;font-size:.74rem;color:var(--muted)">${o.notes||'—'}</td>
+    ${full?`<td style="max-width:140px;white-space:normal;font-size:.74rem;color:var(--muted)">${escapeHTML(o.notes||'—')}</td>
     <td><div class="action-btns"><button class="btn-icon btn-edit" onclick="openModal('${o.id}')">✏️</button><button class="btn-icon btn-del" onclick="delTrade('${o.id}')">🗑️</button></div></td>`:''}
   </tr>`;
 }
@@ -545,12 +645,8 @@ function renderRecent(){
 function renderTable(){
   const s=(document.getElementById('search-input')?.value||'').toLowerCase();
   const tf=document.getElementById('f-type')?.value||'';
-  const gf=(document.getElementById('f-grade')?.value||'').toLowerCase();
-  // use the filter dropdown not the modal grade
-  const gfEl=document.getElementById('f-grade');
-  const gfVal=document.querySelector('#f-grade option:first-child')? '' : '';
-  const filterGrade=(document.querySelector('#page-trades .fsel#f-grade')||{}).value||'';
-  const sf=document.getElementById('f-status')?.value||'';
+  const filterGrade=document.getElementById('filter-grade').value;
+  const sf=document.getElementById('filter-status').value;
   const tb=document.getElementById('main-tbody');
   let data=trades.filter(o=>{
     const ms=!s||(o.company||'').toLowerCase().includes(s)||(o.grade||'').toLowerCase().includes(s);
@@ -563,13 +659,10 @@ function renderTable(){
 }
 function populateFilters(){
   const grades=[...new Set(trades.map(t=>t.grade).filter(Boolean))].sort();
-  // Only update the trades page filter, not the modal
-  const sel=document.querySelector('#page-trades select.fsel');
-  // build grade filter
-  const allSels=document.querySelectorAll('#page-trades .fsel');
-  if(allSels[1]){
-    allSels[1].innerHTML='<option value="">All Grades</option>'+grades.map(g=>`<option value="${g}">${g}</option>`).join('');
-  }
+  const select=document.getElementById('filter-grade');
+  const previous=select.value;
+  select.replaceChildren(new Option('All Grades',''),...grades.map(grade=>new Option(grade,grade)));
+  select.value=grades.includes(previous)?previous:'';
 }
 function renderSummary(){
   const sells=trades.filter(t=>t.type==='Sell');
@@ -591,6 +684,7 @@ function renderSummary(){
 let charts={};
 function dc(k){if(charts[k]){charts[k].destroy();delete charts[k];}}
 function renderCharts(){
+  if(typeof Chart==='undefined')return;
   // Buy vs Sell bar
   dc('bs');
   const tS=trades.filter(t=>t.type==='Sell').reduce((s,t)=>s+(t.total||0),0);
@@ -605,18 +699,28 @@ function renderCharts(){
   const mK=Object.keys(mMap).sort().slice(-12);
   const mL=mK.map(k=>{const[y,m]=k.split('-');return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(m)-1]+' '+y.slice(2);});
   const c2=document.getElementById('chartMonthly')?.getContext('2d');
-  if(c2&&mK.length)charts['mo']=new Chart(c2,{type:'line',data:{labels:mL,datasets:[{label:'Buy',data:mK.map(k=>mMap[k].buy),borderColor:'#1a5276',backgroundColor:'rgba(26,82,118,.1)',tension:.4,fill:true,pointRadius:4},{label:'Sell',data:mK.map(k=>mMap[k].sell),borderColor:'#3a7d44',backgroundColor:'rgba(58,125,68,.1)',tension:.4,fill:true,pointRadius:4}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top',labels:{font:{size:11}}}},scales:{y:{ticks:{callback:v=>'₹'+(v/100000).toFixed(0)+'L',font:{size:11}}},x:{ticks:{font:{size:11}}}}}});
+  if(c2&&mK.length)charts['mo']=new Chart(c2,{
+    type:'bar',
+    data:{labels:mL,datasets:[
+      {label:'Buy',data:mK.map(k=>mMap[k].buy),backgroundColor:'#1a5276',borderRadius:5},
+      {label:'Sell',data:mK.map(k=>mMap[k].sell),backgroundColor:'#3a7d44',borderRadius:5},
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{
+      legend:{position:'top',labels:{font:{size:11}}},
+      tooltip:{callbacks:{label:item=>item.dataset.label+': '+fINR(item.parsed.y)}},
+    },scales:{y:{beginAtZero:true,ticks:{callback:v=>'₹'+fN(v/100000)+'L',font:{size:11}}},x:{ticks:{font:{size:11}}}}},
+  });
 
   // Grade pie
   dc('gr');
-  const gMap={};
+  const gMap=Object.create(null);
   trades.forEach(t=>{if(t.grade)gMap[t.grade]=(gMap[t.grade]||0)+(t.total||0);});
   const gL=Object.keys(gMap),c3=document.getElementById('chartGrade')?.getContext('2d');
   if(c3&&gL.length)charts['gr']=new Chart(c3,{type:'pie',data:{labels:gL,datasets:[{data:gL.map(k=>gMap[k]),backgroundColor:['#c8860a','#3a7d44','#1a5276','#5c3317','#a0522d','#7d3c98','#1abc9c','#e74c3c'],borderWidth:2,borderColor:'#fff'}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'right',labels:{font:{size:10}}}}}});
 
   // Company bar
   dc('co');
-  const coMap={};
+  const coMap=Object.create(null);
   trades.forEach(t=>{if(t.company)coMap[t.company]=(coMap[t.company]||0)+(t.total||0);});
   const coL=Object.keys(coMap).sort((a,b)=>coMap[b]-coMap[a]).slice(0,8);
   const c4=document.getElementById('chartCompany')?.getContext('2d');
@@ -639,9 +743,12 @@ function renderCharts(){
 
 function exportCSV(){
   const h=['#','Date','Type','Company','Grade','Qty(kg)','Rate/kg','Base(INR)','GST%','GST(INR)','Total(INR)','Status','Notes'];
-  const rows=trades.map(t=>[t.serial,t.date,t.type,t.company,t.grade,t.qty,t.rate,t.base,t.gstRate,t.gstAmt,t.total,t.status,t.notes]);
-  const csv=[h,...rows].map(r=>r.map(v=>`"${v??''}"`).join(',')).join('\n');
-  const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='MSP_Coffee_Trades_'+new Date().toISOString().slice(0,10)+'.csv';a.click();
+  const rows=trades.map(t=>[t.serial,fD(t.date),t.type,t.company,t.grade,t.qty,t.rate,t.base,t.gstRate,t.gstAmt,t.total,t.status,t.notes]);
+  const csv=[h,...rows].map(row=>row.map(value=>{
+    const safe=typeof value==='string'&&/^[\s]*[=+@-]|^[\t\r\n]/.test(value)?"'"+value:value;
+    return `"${String(safe??'').replaceAll('"','""')}"`;
+  }).join(',')).join('\n');
+  const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='MSP_Coffee_Trades_'+window.MSPDates.parseAppDate(fD(new Date()))+'.csv';a.click();
 }
 function showPage(name,tabEl){
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
@@ -649,12 +756,12 @@ function showPage(name,tabEl){
   document.getElementById('page-'+name).classList.add('active');tabEl.classList.add('active');
   if(name==='analytics')renderCharts();
 }
-function renderAll(){renderSummary();renderRecent();renderTable();populateFilters();renderCharts();}
+function renderAll(){renderSummary();renderRecent();populateFilters();renderTable();renderCharts();}
 
 // ── INIT ──
 applyTheme(activeTheme);
-document.getElementById('last-upd-val').textContent=getUpd();
-renderAll();
+window.addEventListener('focus',()=>refreshTrades());
+refreshTrades();
 </script>
 
 <script id="msp-font-sync">
