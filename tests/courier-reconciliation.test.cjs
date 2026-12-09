@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const ts=require('typescript');
 function load(path){const mod={exports:{}};new Function('exports','module',ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(mod.exports,mod);return mod.exports;}
-const {reconciliation,dispatchReadiness,cleanBill,trackingKey}=load('src/lib/courier-reconciliation.ts');
+const {reconciliation,dispatchReadiness,cleanBill,readCourierChargeSections,trackingKey}=load('src/lib/courier-reconciliation.ts');
 const {practiceData}=load('src/lib/courier-reconciliation-practice.ts');
 const {sampleBill}=load('src/lib/courier-reconciliation-samples.ts');
 function fixture(){return practiceData(true);}
@@ -102,6 +102,20 @@ test('verified November scan figures balance and Professional Courier codes matc
  assert.equal(confirmed.rows[1].status,'destination_difference');
  const otherCourier=reconciliation({...bill,courier:'DTDC'},shipments.map(row=>({...row,courier:'DTDC'})));
  assert.equal(otherCourier.rows[4].status,'destination_difference');
+ bill.lines[3].tracking='SLM41312729';
+ const omitted=reconciliation(bill,shipments).rows[3];
+ assert.equal(omitted.status,'not_found');
+ assert.equal(omitted.suggestedTracking,'SLM413122729');
+ assert.equal(reconciliation(bill,shipments.map((row,i)=>i===3?{...row,city:'Salem'}:row)).rows[3].suggestedTracking,undefined);
+ const chargeSections=[
+   {page:2,freight:231,fuel:46.20,cgst:24.95,sgst:24.95,igst:0,other:0,total:327.10},
+   {page:3,freight:491,fuel:98.20,cgst:14.73,sgst:14.73,igst:0,other:0,total:618.66},
+ ];
+ const charges=readCourierChargeSections({...bill,fuel:144.60,cgst:54.41,rounding:-0.42},{chargeSections});
+ assert.deepEqual([charges.subtotal,charges.fuel,charges.cgst,charges.sgst,charges.rounding],[722,144.40,39.68,39.68,0.24]);
+ assert.equal(readCourierChargeSections({...bill,total:959},{chargeSections}).rounding,null);
+ chargeSections[1].cgst=14.83;
+ assert.equal(readCourierChargeSections(bill,{chargeSections}).cgst,null);
 });
 test('like-for-like charge differences, negative amounts and unreadable amounts block approval',()=>{
  const {bill,shipments}=fixture();shipments[0].cost=149;bill.lines[1].amount=null;bill.lines[2].amount=-1;

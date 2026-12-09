@@ -43,6 +43,12 @@ function destinationKey(value: string, courier: string) {
 function differsOnlyBySlashedZero(read: string, registered: string) {
   return read !== registered && read.replaceAll('8','0') === registered.replaceAll('8','0');
 }
+function hasOmittedDigit(read:string,registered:string) {
+  if(registered.length!==read.length+1)return false;
+  const digitIndex=[...read].findIndex((digit,index)=>digit!==registered[index]);
+  const index=digitIndex===-1?read.length:digitIndex;
+  return /\d/.test(registered[index])&&read.slice(index)===registered.slice(index+1);
+}
 
 export function cleanBill(input: unknown, keepRouteConfirmations=true): CourierBill {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('The bill reader returned an invalid document.');
@@ -70,6 +76,40 @@ function validDate(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Numb
 function cents(value: unknown): number | null {
   if(value===null||value===undefined||value==='')return null;
   const number=Number(value);return Number.isFinite(number)?Math.round(number*100):null;
+}
+
+export function readCourierChargeSections(bill:CourierBill,input:{chargeSections?:unknown;printedRounding?:unknown}):CourierBill {
+  if(!Array.isArray(input.chargeSections)||!input.chargeSections.length)return bill;
+  const fields=['freight','fuel','cgst','sgst','igst','other','total'] as const;
+  const totals={freight:0,fuel:0,cgst:0,sgst:0,igst:0,other:0,total:0};
+  const result={...bill,subtotal:null,fuel:null,cgst:null,sgst:null,igst:null,other:null,rounding:null,warnings:[...bill.warnings]} as CourierBill;
+  for(const section of input.chargeSections){
+    if(!section||!Number.isInteger(section.page)||section.page<1||fields.some(field=>typeof section[field]!=='number'||!Number.isFinite(section[field])||section[field]<0)){
+      result.warnings.push('A charge section is incomplete. Confirm the freight and invoice charges from the original.');
+      return result;
+    }
+    const components=fields.filter(field=>field!=='total').reduce((sum,field)=>sum+Math.round(section[field]*100),0);
+    if(components!==Math.round(section.total*100)){
+      result.warnings.push(`The charge section on page ${section.page} does not add up. Check the printed amounts.`);
+      return result;
+    }
+    for(const field of fields)totals[field]+=Math.round(section[field]*100);
+  }
+  const lineFreight=bill.lines.reduce((sum,line)=>sum+(cents(line.amount)??0),0);
+  if(lineFreight!==totals.freight||bill.lines.some(line=>line.amount===null)){
+    result.warnings.push('The shipment charges do not add up to the printed detail subtotals. Check the shipment lines and any missing pages.');
+    return result;
+  }
+  Object.assign(result,{subtotal:totals.freight/100,fuel:totals.fuel/100,cgst:totals.cgst/100,sgst:totals.sgst/100,igst:totals.igst/100,other:totals.other/100});
+  const printedTotal=cents(bill.total);
+  if(printedTotal===null)return result;
+  const difference=printedTotal-totals.total;
+  if(typeof input.printedRounding==='number'?cents(input.printedRounding)===difference
+    :difference===0||printedTotal===Math.round(totals.total/100)*100){
+    result.rounding=difference/100;
+    if(difference!==0)result.warnings.push(`Printed grand total ₹${bill.total?.toFixed(2)} less detail totals ₹${(totals.total/100).toFixed(2)} gives rounding of ₹${result.rounding.toFixed(2)}.`);
+  }else result.warnings.push('The printed grand total differs from the detail totals. Verify the rounding on the original.');
+  return result;
 }
 export function reconciliation(bill: CourierBill, shipments: ReconciliationShipment[]) {
   const issues:string[]=[];
@@ -105,7 +145,11 @@ export function reconciliation(bill: CourierBill, shipments: ReconciliationShipm
     if(!candidates.length){
       const row=result('not_found','No courier and consignment match. Search the dispatch register; names alone are not an automatic match.');
       if(courier!=='professional')return row;
-      const alternatives=courierShipments.filter(s=>differsOnlyBySlashedZero(tracking,trackingKey(s.tracking??'')));
+      const alternatives=courierShipments.filter(shipment=>{
+        const registered=trackingKey(shipment.tracking??'');
+        return differsOnlyBySlashedZero(tracking,registered)||
+          (shipment.sent===line.sent&&destinationKey(shipment.city??'',courier)===destinationKey(line.destination,courier)&&hasOmittedDigit(tracking,registered));
+      });
       if(alternatives.length!==1)return row;
       const alternative=alternatives[0], registered=trackingKey(alternative.tracking??'');
       if(alternative.sent!==line.sent||counts.has(registered)||

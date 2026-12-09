@@ -28,11 +28,11 @@ test('incomplete model extraction is rejected rather than showing a partial bill
  finally{global.fetch=prior;if(before===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=before;}
 });
 test('the extraction request checks slashed zeros and combines detail sheets without counting the summary twice',async()=>{
- const before=process.env.OPENAI_API_KEY,prior=global.fetch;let instructions;
+ const before=process.env.OPENAI_API_KEY,prior=global.fetch;let instructions,attachment;
  try{
    process.env.OPENAI_API_KEY='test-only';
    global.fetch=async(_url,options)=>{
-     instructions=JSON.parse(options.body).input[0].content[1].text;
+     [attachment,{text:instructions}]=JSON.parse(options.body).input[0].content;
      return Response.json({status:'completed',output_text:JSON.stringify(samples.sampleBill('professional'))});
    };
    const handler=extract(async()=>({user:{id:'tester'}}));
@@ -42,6 +42,7 @@ test('the extraction request checks slashed zeros and combines detail sheets wit
    assert.match(instructions,/If a digit is still uncertain, leave that field blank/);
    assert.match(instructions,/sum each component once across sections/);
    assert.match(instructions,/Do not duplicate summary rows as shipments/);
+   assert.equal(attachment.detail,'high');
  }finally{
    global.fetch=prior;
    if(before===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=before;
