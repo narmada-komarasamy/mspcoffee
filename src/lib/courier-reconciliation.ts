@@ -54,7 +54,10 @@ export function cleanBill(input: unknown): CourierBill {
     return {id:'bill-line-'+i,tracking:text(line.tracking,100),sent:text(line.sent,10),destination:text(line.destination,300),amount:amount(line.amount),totalIncludingTax:amount(line.totalIncludingTax)};
   });
   const warnings=Array.isArray(raw.warnings)?raw.warnings.filter((v):v is string=>typeof v==='string').slice(0,30).map(v=>v.slice(0,1000)):[];
-  return {courier:text(raw.courier,100),currency:text(raw.currency,3).toUpperCase(),invoiceNumber:text(raw.invoiceNumber,200),invoiceDate:text(raw.invoiceDate,10),periodFrom:text(raw.periodFrom,10),periodTo:text(raw.periodTo,10),billedTo:text(raw.billedTo),subtotal:amount(raw.subtotal),fuel:amount(raw.fuel),cgst:amount(raw.cgst),sgst:amount(raw.sgst),igst:amount(raw.igst),other:amount(raw.other),rounding:amount(raw.rounding),total:amount(raw.total),lines,warnings};
+  const printedCurrency=text(raw.currency).toUpperCase();
+  const hasIndianGst=[raw.cgst,raw.sgst,raw.igst].some(value=>typeof value==='number'&&value>0);
+  const currency=printedCurrency==='₹'||(hasIndianGst&&['RS','RS.'].includes(printedCurrency))?'INR':printedCurrency.slice(0,3);
+  return {courier:text(raw.courier,100),currency,invoiceNumber:text(raw.invoiceNumber,200),invoiceDate:text(raw.invoiceDate,10),periodFrom:text(raw.periodFrom,10),periodTo:text(raw.periodTo,10),billedTo:text(raw.billedTo),subtotal:amount(raw.subtotal),fuel:amount(raw.fuel),cgst:amount(raw.cgst),sgst:amount(raw.sgst),igst:amount(raw.igst),other:amount(raw.other),rounding:amount(raw.rounding),total:amount(raw.total),lines,warnings};
 }
 function validDate(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;}
 function cents(value: unknown): number | null {

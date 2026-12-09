@@ -118,5 +118,8 @@ test('November readiness excludes hand deliveries and treats unknown charges as 
 test('the bill reader accepts only structured amounts, keeps nulls, and rejects excessive rows',()=>{
  const {bill}=fixture();const cleaned=cleanBill({...bill,fuel:'unknown',lines:[{tracking:'  ABC123 ',sent:'2026-11-01',destination:'Salem',amount:null}]});
  assert.equal(cleaned.fuel,null);assert.equal(cleaned.lines[0].amount,null);assert.equal(cleaned.lines[0].tracking,'ABC123');
+ for(const currency of ['Rs.','₹','INR'])assert.equal(cleanBill({...bill,currency,cgst:39.68}).currency,'INR');
+ assert.equal(cleanBill({...bill,currency:'Rs.',cgst:0,sgst:0,igst:0}).currency,'RS.');
+ assert.equal(cleanBill({...bill,currency:'USD'}).currency,'USD');
  assert.throws(()=>cleanBill(null));assert.throws(()=>cleanBill({...bill,lines:Array(501).fill({})}));
 });
