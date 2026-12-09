@@ -1,5 +1,6 @@
 import type {CourierBill} from './courier-reconciliation';
 export type SavedCourierBill={id:string;invoice:CourierBill;status:'draft'|'approved'|'paid';version:number;original_path:string;original_hash:string;created_by:string;created_at:string;approved_by:string|null;approved_at:string|null;approval_snapshot:unknown};
+export type ListedCourierBill=SavedCourierBill&{entities:string[]};
 export type CourierPayment={id:string;bill_id:string;paid_on:string;amount:number;deduction:number;deduction_reason:string;method:string;reference:string;recorded_by:string};
 export function validatePayment(input:Record<string,unknown>,total:number){
  const date=typeof input.paidOn==='string'?input.paidOn:'';

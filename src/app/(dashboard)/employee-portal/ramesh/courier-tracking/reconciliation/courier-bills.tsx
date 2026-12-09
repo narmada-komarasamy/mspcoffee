@@ -4,9 +4,10 @@ import { formatDate as formatAppDate, formatDateTime as formatAppDateTime } from
 
 
 import {useEffect,useRef,useState} from 'react';
+import { FileUploadButton } from '@/components/ui/file-upload-button';
 import Link from 'next/link';
 import {reconciliation,type CourierBill,type ReconciliationShipment,type BillLine} from '@/lib/courier-reconciliation';
-import type {SavedCourierBill,CourierPayment} from '@/lib/courier-bills';
+import type {ListedCourierBill,CourierPayment,SavedCourierBill} from '@/lib/courier-bills';
 import {billReportCSV,type BillDispatchLink} from '@/lib/courier-bill-report';
 import s from './reconciliation.module.css';
 
@@ -24,15 +25,35 @@ const amountFields=['subtotal','fuel','cgst','sgst','igst','other','rounding','t
 const amountLabels=['Freight subtotal','Fuel surcharge','CGST','SGST','IGST','Other charges','Rounding (+/−)','Invoice total'];
 
 export default function CourierBills(){
- const [bills,setBills]=useState<SavedCourierBill[]>([]),[detail,setDetail]=useState<Detail|null>(null),[invoice,setInvoice]=useState<CourierBill|null>(null),[shipments,setShipments]=useState<ReconciliationShipment[]>([]);
+ const [bills,setBills]=useState<ListedCourierBill[]>([]),[detail,setDetail]=useState<Detail|null>(null),[invoice,setInvoice]=useState<CourierBill|null>(null),[shipments,setShipments]=useState<ReconciliationShipment[]>([]);
  const [file,setFile]=useState<File|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[userName,setUserName]=useState('');
+ const [query,setQuery]=useState(''),[month,setMonth]=useState(''),[entity,setEntity]=useState(''),[status,setStatus]=useState('');
+ const [copies,setCopies]=useState<Record<string,string[]>>({});
+ const filtered=bills.filter(b=>{
+   const q=query.trim().toLowerCase(),inv=b.invoice;
+   return (!month||(inv.periodFrom.slice(0,7)<=month&&inv.periodTo.slice(0,7)>=month))&&(!entity||b.entities.includes(entity))&&(!status||status===b.status)&&[inv.invoiceNumber,inv.courier,...b.entities,...inv.lines.map(l=>l.tracking)].some(v=>v.toLowerCase().includes(q));
+ });
+ async function openCopies(id:string){const data=await api<{files:string[]}>(base+'/'+id+'/paid-copies');setCopies(prev=>({...prev,[id]:data.files}));}
+ async function attachCopies(id:string,files:File[]){
+  try {
+   for(const file of files){
+    const form=new FormData();form.set('file',file);
+    await api(base+'/'+id+'/paid-copies',{method:'POST',body:form});
+   }
+  } catch(error){
+   await openCopies(id).catch(()=>undefined);
+   throw error;
+  }
+  await openCopies(id);
+  setMessage(files.length===1?'Paid copy attached.':'Paid copies attached.');
+ }
  const [checked,setChecked]=useState(false),[note,setNote]=useState(''),[deferrals,setDeferrals]=useState<Record<string,string>>({});
  const [payment,setPayment]=useState({paidOn:today(),amount:'',deduction:'0',deductionReason:'',method:'Bank transfer',reference:''});
  const draftId=useRef(''),paymentId=useRef('');
  const locked=!!detail&&detail.bill.status!=='draft';
  const result=invoice?reconciliation(invoice,shipments):null;
- async function refresh(){const data=await api<{bills:SavedCourierBill[];userName:string}>(base);setBills(data.bills);setUserName(data.userName);}
- useEffect(()=>{let active=true;api<{bills:SavedCourierBill[];userName:string}>(base).then(d=>{if(active){setBills(d.bills);setUserName(d.userName);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
+ async function refresh(){const data=await api<{bills:ListedCourierBill[];userName:string}>(base);setBills(data.bills);setUserName(data.userName);}
+ useEffect(()=>{let active=true;api<{bills:ListedCourierBill[];userName:string}>(base).then(d=>{if(active){setBills(d.bills);setUserName(d.userName);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  useEffect(()=>{if(!dirty)return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
  async function load(id:string){const d=await api<Detail>(`${base}/${id}`);setDetail(d);setInvoice(d.bill.invoice);setShipments(d.shipments);setFile(null);setDirty(false);setChecked(false);setNote('');setDeferrals({});paymentId.current=crypto.randomUUID();setPayment({paidOn:today(),amount:String(d.bill.invoice.total??''),deduction:'0',deductionReason:'',method:'Bank transfer',reference:''});}
  async function act(label:string,work:()=>Promise<void>){setBusy(label);setError('');setMessage('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed. Your form remains open.');}finally{setBusy('');}}
@@ -58,7 +79,20 @@ export default function CourierBills(){
   <div className={s.timeline}><span><b>1.</b> Upload original</span><span><b>2.</b> Review dispatch matches</span><span><b>3.</b> Approve bill</span><span><b>4.</b> Record payment</span></div>
   {error&&<p className={s.error} role="alert">{error}</p>}{message&&<p className={s.actualBanner} role="status">{message}</p>}{busy&&<p role="status">{busy}…</p>}
   <section className={s.readiness} aria-label="Saved bills"><div className={s.sectionHeading}><div><h2>Saved invoices</h2><p>Drafts remain editable. Approval locks the invoice and the billing details of linked dispatches.</p></div><button className={s.secondary} disabled={!!busy} onClick={start}>+ New bill</button></div>
-   {!bills.length?<p>No bills saved yet. Start with the complete PDF or image supplied by the courier.</p>:<div className={s.tableWrap}><table><thead><tr><th>Invoice</th><th>Courier</th><th>Billing period</th><th>Total</th><th>Status</th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td><button className={s.secondary} disabled={!!busy} onClick={()=>{if(leaveDraft())void act('Opening bill',()=>load(b.id));}}>{b.invoice.invoiceNumber||'Unnumbered draft'}</button></td><td>{b.invoice.courier}</td><td>{b.invoice.periodFrom} – {b.invoice.periodTo}</td><td>{money(b.invoice.total)}</td><td>{b.status}</td></tr>)}</tbody></table></div>}
+   <div className={s.savedFields}>
+    <label>Search invoices<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Invoice, courier, entity or tracking number"/></label>
+    <label>Billing month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label>
+    <label>Entity<select value={entity} onChange={e=>setEntity(e.target.value)}><option value="">All entities</option>{[...new Set(bills.flatMap(b=>b.entities))].sort().map(v=><option key={v}>{v}</option>)}</select></label>
+    <label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{['draft','approved','paid'].map(v=><option key={v}>{v}</option>)}</select></label>
+   </div>
+   {!filtered.length?<p>{bills.length?'No invoices match these filters.':'No saved invoices.'}</p>:<div className={s.tableWrap}><table><thead><tr><th>Invoice</th><th>Courier</th><th>Billing period</th><th>Total</th><th>Status</th><th>Prepared Bill</th><th>Paid Bills</th></tr></thead><tbody>{filtered.map(b=><tr key={b.id}>
+    <td><button className={s.secondary} disabled={!!busy} onClick={()=>{if(leaveDraft())void act('Opening bill',()=>load(b.id));}}>{b.invoice.invoiceNumber||'Unnumbered draft'}</button></td>
+    <td>{b.invoice.courier}</td><td>{formatAppDate(b.invoice.periodFrom)} – {formatAppDate(b.invoice.periodTo)}</td><td>{money(b.invoice.total)}</td><td>{b.status}</td>
+    <td><a className="msp-action-button msp-action-button--secondary" href={base+'/'+b.id+'/prepared'} target="_blank" rel="noreferrer">{b.status==='draft'?'Preview PDF':'View PDF'}</a></td>
+    <td>{b.status==='paid'?<><button className="msp-action-button msp-action-button--secondary" disabled={!!busy} onClick={()=>void act('Loading paid bills',()=>openCopies(b.id))}>View paid copies</button>
+    {copies[b.id]&&<div>{copies[b.id].length===0&&<p>No copies attached.</p>}{copies[b.id].map((file,i)=><p key={file}><a target="_blank" rel="noreferrer" href={base+'/'+b.id+'/paid-copies?file='+encodeURIComponent(file)}>Paid copy {i+1} ({file.split('.').pop()})</a></p>)}
+    <FileUploadButton multiple accept="application/pdf,image/jpeg,image/png,image/webp" disabled={!!busy} buttonLabel="Attach paid copies" statusText="PDF or image · 4 MB per file" onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';if(files.length)void act('Uploading paid copies',()=>attachCopies(b.id,files));}}/></div>}</>:'Available after payment'}</td>
+   </tr>)}</tbody></table></div>}
   </section>
   {invoice&&result&&<section className={s.workspace} aria-label="Invoice workspace"><div className={s.sectionHeading}><div><h2>{detail?`Invoice ${invoice.invoiceNumber||'draft'}`:'New invoice'}</h2><p>{detail?`${detail.bill.status.toUpperCase()} · Version ${detail.bill.version}`:'Not saved yet'}{dirty?' · Unsaved changes':''}</p></div>{detail&&<div className={s.topline}><a href={`${base}/${detail.bill.id}/original`} target="_blank" rel="noreferrer">View original ↗</a><button className={s.secondary} onClick={exportCSV}>Download report (CSV)</button><button className={s.secondary} onClick={exportRecord}>Download audit record</button></div>}</div>
    <div className={s.bodyGrid}><aside className={s.billPanel}><fieldset className={s.savedFields} disabled={locked||!!busy}>

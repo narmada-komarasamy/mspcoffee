@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const ts=require('typescript');
 const {NextResponse}=require('next/server');
-function load(path,deps={}){const mod={exports:{}};new Function('exports','module','require',ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(mod.exports,mod,key=>{ const dateDependency = require('./helpers/date-test-support.cjs')(key); if (dateDependency) return dateDependency; return key==='next/server'?{NextResponse}:key in deps?deps[key]:require(key); });return mod.exports;}
+function load(path,deps={}){const mod={exports:{}};new Function('exports','module','require',ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(mod.exports,mod,key=>{ const dateDependency = require('./helpers/date-test-support.cjs')(key); if (dateDependency) return dateDependency; if(key==='@/lib/courier-billing-entity')return load('src/lib/courier-billing-entity.ts'); return key==='next/server'?{NextResponse}:key in deps?deps[key]:require(key); });return mod.exports;}
 const paymentLib=load('src/lib/courier-bills.ts'),matching=load('src/lib/courier-reconciliation.ts'),courier=load('src/lib/courier.ts');
 const uuid={UUID_RE:/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i};
 const id='aa6b7734-6782-4a93-ae73-5fcb380cf125',context={params:Promise.resolve({id})};
@@ -33,7 +33,7 @@ test('every permanent bill endpoint requires authorization before any storage or
  const deny=async()=>({error:NextResponse.json({error:'Unauthorized'},{status:401})});
  const shared={billApprover:async()=>{throw Error('Unexpected access')},billShipments:async()=>{throw Error('Unexpected access')},billError:()=>{throw Error('Unexpected access')}};
  const deps={'@/lib/auth/api':uuid,'@/lib/courier':courier,'@/lib/courier-reconciliation':matching,'@/lib/courier-bills':paymentLib,'../_auth':{courierAuth:deny},'../../_auth':{courierAuth:deny},'../../../_auth':{courierAuth:deny},'./_shared':shared,'../_shared':shared,'../../_shared':shared};
- for(const [path,methods] of [['route.ts',['GET','POST']],['[id]/route.ts',['GET','PATCH']],['[id]/approve/route.ts',['POST']],['[id]/payment/route.ts',['POST']],['[id]/original/route.ts',['GET']]]){const route=load('src/app/api/courier/bills/'+path,deps);for(const method of methods)assert.equal((await route[method](request({}),context)).status,401);}
+ for(const [path,methods] of [['route.ts',['GET','POST']],['[id]/route.ts',['GET','PATCH']],['[id]/approve/route.ts',['POST']],['[id]/payment/route.ts',['POST']],['[id]/original/route.ts',['GET']],['[id]/paid-copies/route.ts',['GET','POST']],['[id]/prepared/route.ts',['GET']]]){const route=load('src/app/api/courier/bills/'+path,deps);for(const method of methods)assert.equal((await route[method](request({}),context)).status,401);}
 });
 test('an unassigned user cannot approve even a perfectly matched bill',async()=>{const db=mockDB();const response=await approver(db,false).POST(request(review),context);assert.equal(response.status,403);assert.equal(db.calls.length,0);});
 test('approval reloads dispatches, ignores forged browser links and records the authenticated account',async()=>{
@@ -74,4 +74,83 @@ test('an upload retry recovers a stored original after an earlier save failed',a
  const route=load('src/app/api/courier/bills/route.ts',{'../_auth':{courierAuth:async()=>({supabase:db,user:{id:'real-account'}})},'@/lib/courier':courier,'@/lib/auth/api':uuid,'@/lib/courier-reconciliation':matching,'@/lib/courier-bills':paymentLib,'./_shared':{billError:()=>{},billApprover:()=>true}});
  const form=new FormData();form.set('id',id);form.set('invoice',JSON.stringify(invoice));form.set('file',new File(['%PDF-1.7 fixture'],'bill.pdf',{type:'application/pdf'}));const response=await route.POST(new Request('http://localhost/api/courier/bills',{method:'POST',body:form}));
  assert.equal(response.status,200);assert.equal(saved,1);
+});
+
+test('prepared PDFs use the approved shipment snapshots and reuse the stored copy',async()=>{
+ const {PDFDocument}=require('pdf-lib');
+ let saved,linkReads=0;
+ const bill={invoice,status:'approved'};
+ const db={
+  from(table){
+   return {
+    select(){return this;},eq(){return this;},order(){return this;},
+    async maybeSingle(){assert.equal(table,'courier_bills');return {data:bill};},
+    async range(){
+     assert.equal(table,'courier_bill_links');
+     linkReads++;
+     return {data:[{line_id:'line-1',shipment_snapshot:{onBehalfOf:'Moganad Estate'}}]};
+    },
+   };
+  },
+  storage:{from(bucket){
+   assert.equal(bucket,'courier-bills');
+   return {
+    async download(path){assert.equal(path,id+'/prepared.pdf');return {data:saved};},
+    async upload(path,bytes,options){
+     assert.equal(path,id+'/prepared.pdf');
+     assert.equal(options.upsert,false);
+     saved=new Blob([bytes],{type:'application/pdf'});
+     return {error:null};
+    },
+   };
+  }},
+ };
+ const route=load('src/app/api/courier/bills/[id]/prepared/route.ts',{
+  '../../../_auth':{courierAuth:async()=>({supabase:db})},
+  '@/lib/auth/api':uuid,'@/lib/courier-reconciliation':matching,
+  '../../_shared':{billShipments:async()=>assert.fail('Approved PDFs must use frozen snapshots')},
+ });
+ const url='http://localhost/api/courier/bills/'+id+'/prepared';
+ const response=await route.GET(new Request(url),context);
+ assert.equal(response.headers.get('content-type'),'application/pdf');
+ const bytes=await response.arrayBuffer();
+ assert.equal((await PDFDocument.load(bytes)).getPageCount(),1);
+ const cached=await route.GET(new Request(url),context);
+ assert.deepEqual(await cached.arrayBuffer(),bytes);
+ assert.equal(linkReads,1);
+});
+
+test('paid copies stay linked to the paid invoice and retry without duplicating files',async()=>{
+ const bill={status:'approved'}, files=new Map();
+ const db=mockDB(bill);
+ db.storage={from(){return {
+  async upload(path,bytes){
+   if(files.has(path))return {error:{statusCode:'409'}};
+   files.set(path,new Blob([bytes],{type:'application/pdf'}));
+   return {error:null};
+  },
+  async list(folder){
+   assert.equal(folder,id+'/paid');
+   return {data:[...files.keys()].map(path=>({name:path.split('/').pop()}))};
+  },
+  async download(path){return {data:files.get(path)};},
+ };}};
+ const route=load('src/app/api/courier/bills/[id]/paid-copies/route.ts',{
+  '../../../_auth':{courierAuth:async()=>({supabase:db})},
+  '@/lib/auth/api':uuid,'@/lib/courier':courier,'@/lib/courier-bills':paymentLib,
+ });
+ const url='http://localhost/api/courier/bills/'+id+'/paid-copies';
+ function upload(){
+  const form=new FormData();
+  form.set('file',new File(['%PDF-1.7 payment copy'],'signed.pdf',{type:'application/pdf'}));
+  return route.POST(new Request(url,{method:'POST',body:form}),context);
+ }
+ assert.equal((await upload()).status,409);
+ assert.equal(files.size,0);
+ bill.status='paid';
+ const {name}=await (await upload()).json();
+ assert.equal((await upload()).status,200);
+ assert.deepEqual(await (await route.GET(new Request(url),context)).json(),{files:[name]});
+ const copy=await route.GET(new Request(url+'?file='+name),context);
+ assert.equal(await copy.text(),'%PDF-1.7 payment copy');
 });
