@@ -30,6 +30,38 @@ test('dispatch dates and destinations must agree with an exact consignment match
  const {bill,shipments}=fixture();shipments[0].sent='2026-11-03';shipments[1].city='Madurai';
  const result=reconciliation(bill,shipments);assert.equal(result.rows[0].status,'date_difference');assert.equal(result.rows[1].status,'destination_difference');assert.equal(result.canApprove,false);
 });
+test('a slashed-zero candidate is for review and keeps exact eights intact',()=>{
+ const {bill,shipments}=fixture();
+ bill.lines[0].tracking='SLM411788582';
+ shipments[0].tracking='SLM411708502';
+ let result=reconciliation(bill,shipments);
+ assert.equal(result.rows[0].status,'not_found');
+ assert.equal(result.rows[0].suggestedTracking,'SLM411708502');
+ assert.equal(result.rows[0].line.tracking,'SLM411788582');
+ assert.equal(result.canApprove,false);
+ bill.lines[0].tracking='SLM411708502';
+ result=reconciliation(bill,shipments);
+ assert.equal(result.rows[0].status,'matched');
+ assert.equal(result.rows[0].suggestedTracking,undefined);
+});
+test('uncertain or unavailable dispatches are excluded from slashed-zero suggestions',()=>{
+ const {bill,shipments}=fixture();
+ bill.lines[0].tracking='SLM411788582';
+ const candidate={...shipments[0],tracking:'SLM411708502'};
+ const otherShipments=shipments.slice(1);
+ for(const ineligible of [
+   [{...candidate,sent:'2026-11-30'}],
+   [{...candidate,courier:'DTDC'}],
+   [{...candidate,reconciledInvoiceNumber:'OLD-INVOICE'}],
+   [{...candidate,tracking:'SLM411708503'}],
+   [candidate,{...candidate,id:'other',tracking:'SLM411788502'}],
+ ]){
+   const result=reconciliation(bill,[...otherShipments,...ineligible]);
+   assert.equal(result.rows[0].suggestedTracking,undefined);
+ }
+ bill.lines[1].tracking=candidate.tracking;
+ assert.equal(reconciliation(bill,[...otherShipments,candidate]).rows[0].suggestedTracking,undefined);
+});
 test('invoice-level fuel, GST and rounding are checked without guessing per-line tax',()=>{
  const {bill,shipments}=fixture();shipments[0].cost=177;delete bill.lines[0].totalIncludingTax;
  bill.fuel=20;bill.cgst=54.90;bill.sgst=54.90;bill.rounding=0.20;bill.total=720;

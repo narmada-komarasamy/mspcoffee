@@ -27,6 +27,26 @@ test('incomplete model extraction is rejected rather than showing a partial bill
  try{process.env.OPENAI_API_KEY='test-only';global.fetch=async()=>Response.json({status:'incomplete',output_text:'{}'});const handler=extract(async()=>({user:{id:'tester'}}));const response=await handler.POST(fileRequest());assert.equal(response.status,422);assert.match((await response.json()).error,/not read completely/);}
  finally{global.fetch=prior;if(before===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=before;}
 });
+test('the extraction request checks slashed zeros and combines detail sheets without counting the summary twice',async()=>{
+ const before=process.env.OPENAI_API_KEY,prior=global.fetch;let instructions;
+ try{
+   process.env.OPENAI_API_KEY='test-only';
+   global.fetch=async(_url,options)=>{
+     instructions=JSON.parse(options.body).input[0].content[1].text;
+     return Response.json({status:'completed',output_text:JSON.stringify(samples.sampleBill('professional'))});
+   };
+   const handler=extract(async()=>({user:{id:'tester'}}));
+   assert.equal((await handler.POST(fileRequest())).status,200);
+   assert.match(instructions,/slashed zero.*is 0/);
+   assert.match(instructions,/Preserve genuine eights/);
+   assert.match(instructions,/If a digit is still uncertain, leave that field blank/);
+   assert.match(instructions,/sum each component once across sections/);
+   assert.match(instructions,/Do not duplicate summary rows as shipments/);
+ }finally{
+   global.fetch=prior;
+   if(before===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=before;
+ }
+});
 test('a completed extraction returns reviewed bill data without creating a shipment or marking payment',async()=>{
  const before=process.env.OPENAI_API_KEY,prior=global.fetch;let prompt;
  try{process.env.OPENAI_API_KEY='test-only';global.fetch=async(_url,options)=>{prompt=JSON.parse(options.body);return Response.json({status:'completed',output_text:JSON.stringify(samples.sampleBill('professional'))});};const handler=extract(async()=>({user:{id:'tester'}}));const response=await handler.POST(fileRequest());const data=await response.json();assert.equal(response.status,200);assert.equal(data.bill.invoiceNumber,'SINV823087');assert.equal(data.bill.lines.length,3);assert.equal(data.bill.currency,'INR');assert.equal(data.paymentStatus,undefined);assert(prompt.input[0].content[1].text.includes('Do not allocate invoice GST/fuel'));}

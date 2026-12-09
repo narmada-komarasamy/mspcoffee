@@ -16,7 +16,7 @@ export type CourierBill = {
   sourceLabel?: string; warnings: string[];
 };
 export type MatchStatus = 'matched' | 'duplicate' | 'missing_tracking' | 'not_found' | 'ambiguous' | 'date_difference' | 'cost_difference' | 'destination_difference' | 'invalid_line' | 'already_billed';
-export type MatchRow = {line: BillLine; status: MatchStatus; shipment?: ReconciliationShipment; reason: string};
+export type MatchRow = {line: BillLine; status: MatchStatus; shipment?: ReconciliationShipment; reason: string; suggestedTracking?: string};
 export function courierKey(value: string) {
   const key=value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
   if(['professionalcourier','professionalcouriers','theprofessionalcouriers','tpc'].includes(key))return 'professional';
@@ -24,6 +24,10 @@ export function courierKey(value: string) {
   return key;
 }
 export function trackingKey(value: string) { return value.toUpperCase().replace(/\s+/g,''); }
+function differsOnlyBySlashedZero(read: string, registered: string) {
+  return read !== registered && read.replaceAll('8','0') === registered.replaceAll('8','0');
+}
+
 export function cleanBill(input: unknown): CourierBill {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('The bill reader returned an invalid document.');
   const raw=input as Record<string,unknown>;
@@ -63,6 +67,8 @@ export function reconciliation(bill: CourierBill, shipments: ReconciliationShipm
   if(totalDifference!==null&&totalDifference!==0)issues.push('Freight plus invoice-level charges does not equal the final bill total.');
   const counts=new Map<string,number>();
   for(const line of bill.lines){const key=trackingKey(line.tracking);if(key)counts.set(key,(counts.get(key)??0)+1);}
+  const courier=courierKey(bill.courier);
+  const courierShipments=shipments.filter(s=>courierKey(s.courier)===courier);
   const rows:MatchRow[]=bill.lines.map(line=>{
     const result=(status:MatchStatus,reason:string,shipment?:ReconciliationShipment):MatchRow=>({line,status,reason,shipment});
     const tracking=trackingKey(line.tracking);
@@ -70,8 +76,17 @@ export function reconciliation(bill: CourierBill, shipments: ReconciliationShipm
     if((counts.get(tracking)??0)>1)return result('duplicate','This consignment number appears more than once on this bill. Verify a duplicate or separate charge with the courier.');
     if(!validDate(line.sent)||cents(line.amount)===null||Number(line.amount)<0||(line.totalIncludingTax!=null&&line.totalIncludingTax<0)||!line.destination.trim())return result('invalid_line','Confirm the dispatch date, destination and freight amount from the original line.');
     if(line.sent<bill.periodFrom||line.sent>bill.periodTo)return result('date_difference','The bill line falls outside the selected billing period.');
-    const candidates=shipments.filter(s=>courierKey(s.courier)===courierKey(bill.courier)&&trackingKey(s.tracking??'')===tracking);
-    if(!candidates.length)return result('not_found','No courier and consignment match. Search the dispatch register; names alone are not an automatic match.');
+    const candidates=courierShipments.filter(s=>trackingKey(s.tracking??'')===tracking);
+    if(!candidates.length){
+      const row=result('not_found','No courier and consignment match. Search the dispatch register; names alone are not an automatic match.');
+      if(courier!=='professional')return row;
+      const alternatives=courierShipments.filter(s=>differsOnlyBySlashedZero(tracking,trackingKey(s.tracking??'')));
+      if(alternatives.length!==1)return row;
+      const alternative=alternatives[0], registered=trackingKey(alternative.tracking??'');
+      if(alternative.sent!==line.sent||counts.has(registered)||
+        (alternative.reconciledInvoiceNumber&&alternative.reconciledInvoiceNumber!==bill.invoiceNumber))return row;
+      return {...row,suggestedTracking:registered};
+    }
     if(candidates.length>1)return result('ambiguous','More than one register entry has this courier and consignment number. Resolve it before approval.');
     const shipment=candidates[0];
     if(shipment.reconciledInvoiceNumber&&shipment.reconciledInvoiceNumber!==bill.invoiceNumber)return result('already_billed','This dispatch has already been linked to another monthly invoice. Check for double billing.',shipment);
