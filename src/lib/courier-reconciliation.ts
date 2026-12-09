@@ -24,6 +24,21 @@ export function courierKey(value: string) {
   return key;
 }
 export function trackingKey(value: string) { return value.toUpperCase().replace(/\s+/g,''); }
+const professionalDestinations: Readonly<Record<string, string>> = {
+  maa: 'chennai',
+  nkl: 'namakkal',
+  slu: 'salem',
+  blr: 'bengaluru',
+  bangalore: 'bengaluru',
+  btu: 'batlagundu',
+};
+function destinationKey(value: string, courier: string) {
+  const key = value.trim().toLowerCase();
+  return courier === 'professional' && Object.hasOwn(professionalDestinations, key)
+    ? professionalDestinations[key]
+    : key;
+}
+
 function differsOnlyBySlashedZero(read: string, registered: string) {
   return read !== registered && read.replaceAll('8','0') === registered.replaceAll('8','0');
 }
@@ -91,7 +106,7 @@ export function reconciliation(bill: CourierBill, shipments: ReconciliationShipm
     const shipment=candidates[0];
     if(shipment.reconciledInvoiceNumber&&shipment.reconciledInvoiceNumber!==bill.invoiceNumber)return result('already_billed','This dispatch has already been linked to another monthly invoice. Check for double billing.',shipment);
     if(shipment.sent!==line.sent)return result('date_difference','Consignment matches, but the dispatch date differs. Check the booking receipt.',shipment);
-    const destination=line.destination.trim().toLowerCase(),city=(shipment.city??'').trim().toLowerCase();
+    const destination=destinationKey(line.destination,courier),city=destinationKey(shipment.city??'',courier);
     if(city&&city!==destination)return result('destination_difference','Consignment matches, but the destination differs from the register. Check spelling or routing before approval.',shipment);
     const recorded=cents(shipment.cost),billed=cents(line.totalIncludingTax);
     if(recorded!==null&&billed!==null&&recorded!==billed)return result('cost_difference','The recorded GST-inclusive charge differs from the bill line GST-inclusive total.',shipment);

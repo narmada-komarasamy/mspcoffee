@@ -68,6 +68,32 @@ test('invoice-level fuel, GST and rounding are checked without guessing per-line
  const result=reconciliation(bill,shipments);assert.equal(result.rows[0].status,'matched');assert.equal(result.calculatedTotal,720);assert.equal(result.canApprove,true);
  bill.total=719;assert.notEqual(reconciliation(bill,shipments).totalDifference,0);assert.equal(reconciliation(bill,shipments).canApprove,false);
 });
+test('verified November scan figures balance and Professional Courier codes match their register cities',()=>{
+ const {bill}=fixture();
+ const rows=[
+   ['SLM411708502','03','BTU','',56],
+   ['SLM412850632','23','BTU','Dindigul',56],
+   ['SLM412850615','23','SLU','Salem',56],
+   ['SLM413122729','27','BLR','Bangalore',63],
+   ['SLM411604343','02','MAA','Chennai',149],
+   ['SLM411604431','02','MAA','Chennai',149],
+   ['SLM411604391','02','MAA','Chennai',88],
+   ['SLM412107243','10','NKL','Namakkal',105],
+ ];
+ Object.assign(bill,{subtotal:722,fuel:144.40,cgst:39.68,sgst:39.68,igst:0,other:0,rounding:0.24,total:946});
+ bill.lines=rows.map(([tracking,day,destination,,amount])=>({id:tracking,tracking,sent:`2026-11-${day}`,destination,amount}));
+ const shipments=rows.map(([tracking,day,,city])=>({id:tracking,tracking,sent:`2026-11-${day}`,city,courier:bill.courier,recipientName:''}));
+ const result=reconciliation(bill,shipments);
+ assert.equal(result.lineSum,722);
+ assert.equal(result.calculatedTotal,946);
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.matched,7);
+ assert.equal(result.rows[1].status,'destination_difference');
+ assert.equal(result.unbilled.length,0);
+ assert.equal(result.canApprove,false);
+ const otherCourier=reconciliation({...bill,courier:'DTDC'},shipments.map(row=>({...row,courier:'DTDC'})));
+ assert.equal(otherCourier.rows[4].status,'destination_difference');
+});
 test('like-for-like charge differences, negative amounts and unreadable amounts block approval',()=>{
  const {bill,shipments}=fixture();shipments[0].cost=149;bill.lines[1].amount=null;bill.lines[2].amount=-1;
  const result=reconciliation(bill,shipments);assert.equal(result.rows[0].status,'cost_difference');assert.equal(result.rows[1].status,'invalid_line');assert.equal(result.rows[2].status,'invalid_line');assert.equal(result.canApprove,false);
