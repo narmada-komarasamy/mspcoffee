@@ -6,6 +6,7 @@ import { formatDate as formatAppDate, formatDateTime as formatAppDateTime } from
 import {useEffect,useRef,useState} from 'react';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import Link from 'next/link';
+import { CourierBillPrint } from './courier-bill-print';
 import {reconciliation,type CourierBill,type ReconciliationShipment,type BillLine} from '@/lib/courier-reconciliation';
 import type {ListedCourierBill,CourierPayment,SavedCourierBill} from '@/lib/courier-bills';
 import {billReportCSV,type BillDispatchLink} from '@/lib/courier-bill-report';
@@ -29,6 +30,7 @@ export default function CourierBills(){
  const [file,setFile]=useState<File|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[userName,setUserName]=useState('');
  const [query,setQuery]=useState(''),[month,setMonth]=useState(''),[entity,setEntity]=useState(''),[status,setStatus]=useState('');
  const [copies,setCopies]=useState<Record<string,string[]>>({});
+ const [printBill,setPrintBill]=useState<ListedCourierBill|null>(null);
  const filtered=bills.filter(b=>{
    const q=query.trim().toLowerCase(),inv=b.invoice;
    return (!month||(inv.periodFrom.slice(0,7)<=month&&inv.periodTo.slice(0,7)>=month))&&(!entity||b.entities.includes(entity))&&(!status||status===b.status)&&[inv.invoiceNumber,inv.courier,...b.entities,...inv.lines.map(l=>l.tracking)].some(v=>v.toLowerCase().includes(q));
@@ -88,12 +90,25 @@ export default function CourierBills(){
    {!filtered.length?<p>{bills.length?'No invoices match these filters.':'No saved invoices.'}</p>:<div className={s.tableWrap}><table><thead><tr><th>Invoice</th><th>Courier</th><th>Billing period</th><th>Total</th><th>Status</th><th>Prepared Bill</th><th>Paid Bills</th></tr></thead><tbody>{filtered.map(b=><tr key={b.id}>
     <td><button className={s.secondary} disabled={!!busy} onClick={()=>{if(leaveDraft())void act('Opening bill',()=>load(b.id));}}>{b.invoice.invoiceNumber||'Unnumbered draft'}</button></td>
     <td>{b.invoice.courier}</td><td>{formatAppDate(b.invoice.periodFrom)} – {formatAppDate(b.invoice.periodTo)}</td><td>{money(b.invoice.total)}</td><td>{b.status}</td>
-    <td><a className="msp-action-button msp-action-button--secondary" href={base+'/'+b.id+'/prepared'} target="_blank" rel="noreferrer">{b.status==='draft'?'Preview PDF':'View PDF'}</a></td>
-    <td>{b.status==='paid'?<><button className="msp-action-button msp-action-button--secondary" disabled={!!busy} onClick={()=>void act('Loading paid bills',()=>openCopies(b.id))}>View paid copies</button>
-    {copies[b.id]&&<div>{copies[b.id].length===0&&<p>No copies attached.</p>}{copies[b.id].map((file,i)=><p key={file}><a target="_blank" rel="noreferrer" href={base+'/'+b.id+'/paid-copies?file='+encodeURIComponent(file)}>Paid copy {i+1} ({file.split('.').pop()})</a></p>)}
-    <FileUploadButton multiple accept="application/pdf,image/jpeg,image/png,image/webp" disabled={!!busy} buttonLabel="Attach paid copies" statusText="PDF or image · 4 MB per file" onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';if(files.length)void act('Uploading paid copies',()=>attachCopies(b.id,files));}}/></div>}</>:'Available after payment'}</td>
+    <td><div className={s.billActions}>
+     <a className="msp-action-button msp-action-button--secondary" href={`${base}/${b.id}/prepared`} target="_blank" rel="noreferrer">{b.status==='draft'?'Preview PDF':'View PDF'}</a>
+     <button type="button" className="msp-action-button msp-action-button--secondary" disabled={!!busy} onClick={()=>setPrintBill(b)}>Print</button>
+    </div></td>
+    <td><div className={s.billActions}>
+     <FileUploadButton multiple accept="application/pdf,image/jpeg,image/png,image/webp" disabled={b.status!=='paid'||!!busy}
+      buttonLabel="Upload Paid Copies" statusText={b.status==='paid'?'PDF or image · 4 MB per file':'Record payment to enable uploads'}
+      onChange={event=>{
+       const files=Array.from(event.target.files??[]);
+       event.target.value='';
+       if(files.length)void act('Uploading paid copies',()=>attachCopies(b.id,files));
+      }}/>
+     {b.status==='paid'&&<button type="button" className="msp-action-button msp-action-button--secondary" disabled={!!busy}
+      onClick={()=>void act('Loading paid bills',()=>openCopies(b.id))}>View paid copies</button>}
+    </div>
+    {copies[b.id]&&<div>{copies[b.id].length===0&&<p>No copies attached.</p>}{copies[b.id].map((file,i)=><p key={file}><a target="_blank" rel="noreferrer" href={base+'/'+b.id+'/paid-copies?file='+encodeURIComponent(file)}>Paid copy {i+1} ({file.split('.').pop()})</a></p>)}</div>}</td>
    </tr>)}</tbody></table></div>}
   </section>
+  {printBill&&<CourierBillPrint bill={printBill} onClose={()=>setPrintBill(null)}/>}
   {invoice&&result&&<section className={s.workspace} aria-label="Invoice workspace"><div className={s.sectionHeading}><div><h2>{detail?`Invoice ${invoice.invoiceNumber||'draft'}`:'New invoice'}</h2><p>{detail?`${detail.bill.status.toUpperCase()} · Version ${detail.bill.version}`:'Not saved yet'}{dirty?' · Unsaved changes':''}</p></div>{detail&&<div className={s.topline}><a href={`${base}/${detail.bill.id}/original`} target="_blank" rel="noreferrer">View original ↗</a><button className={s.secondary} onClick={exportCSV}>Download report (CSV)</button><button className={s.secondary} onClick={exportRecord}>Download audit record</button></div>}</div>
    <div className={s.bodyGrid}><aside className={s.billPanel}><fieldset className={s.savedFields} disabled={locked||!!busy}>
     {!detail&&<><label className={s.upload}>Complete original bill (PDF or image, up to 4 MB)<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e=>{const selected=e.target.files?.[0];if(selected)void selectFile(selected);}}/>{file&&<span>{file.name}</span>}</label>{file&&<button type="button" className="msp-action-button msp-action-button--secondary" onClick={()=>{if(leaveDraft())void selectFile(file);}}>Read bill again</button>}</>}

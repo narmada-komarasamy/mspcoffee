@@ -168,3 +168,36 @@ test('paid copies stay linked to the paid invoice and retry without duplicating 
  const copy=await route.GET(new Request(url+'?file='+name),context);
  assert.equal(await copy.text(),'%PDF-1.7 payment copy');
 });
+
+test('courier print preserves the original when only one PDF is chosen and combines the selected PDFs in order',async t=>{
+ const {PDFDocument}=require('pdf-lib');
+ const {makeCourierPrintPdf}=load('src/lib/courier-print-pdf.ts');
+ const prepared=await PDFDocument.create();
+ prepared.addPage([595,842]);
+ const paid=await PDFDocument.create();
+ paid.addPage([600,800]);
+ paid.addPage([800,600]);
+ const preparedBytes=await prepared.save();
+ const paidBytes=await paid.save();
+ const urls=[];
+ t.mock.method(globalThis,'fetch',async url=>{
+  urls.push(url);
+  const bytes=url==='/prepared'?preparedBytes:paidBytes;
+  return new Response(bytes,{headers:{'Content-Type':'application/pdf'}});
+ });
+ const sources=[{label:'Prepared bill',url:'/prepared'},{label:'Paid copy 2',url:'/paid-copies?file=second'}];
+ const copy=await makeCourierPrintPdf(sources.slice(0,1),'Courier bill');
+ assert.deepEqual(new Uint8Array(await copy.arrayBuffer()),preparedBytes);
+ const combined=await makeCourierPrintPdf(sources,'Courier bill');
+ const pdf=await PDFDocument.load(await combined.arrayBuffer());
+ assert.deepEqual(pdf.getPages().map(page=>page.getSize()),[
+  {width:595,height:842}, {width:600,height:800}, {width:800,height:600},
+ ]);
+ assert.deepEqual(urls,['/prepared','/prepared','/paid-copies?file=second']);
+});
+
+test('courier print reports a bad selected attachment instead of silently omitting its pages',async t=>{
+ const {makeCourierPrintPdf}=load('src/lib/courier-print-pdf.ts');
+ t.mock.method(globalThis,'fetch',async()=>new Response('damaged document',{headers:{'Content-Type':'application/pdf'}}));
+ await assert.rejects(makeCourierPrintPdf([{label:'Paid copy 1',url:'/paid-copies?file=first'}],'Courier bill'),/Paid copy 1 could not be read/);
+});

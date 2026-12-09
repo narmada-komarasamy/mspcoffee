@@ -3,3 +3,29 @@
 @media(max-width:1100px){.page{padding:24px 18px}.bodyGrid{grid-template-columns:250px minmax(0,1fr)}.results{padding:16px}.metrics{gap:6px}.metrics>div{padding:12px 8px}.timeline{gap:12px}.manual{margin-left:0}.required{grid-template-columns:1fr 1fr}.approval{align-items:flex-start;flex-direction:column}}
 @media(max-width:760px){.page{padding:20px 12px}.topline{align-items:flex-start;flex-direction:column}.header h1{font-size:31px}.avatar{display:none}.timeline{align-items:flex-start;flex-direction:column}.timeline>svg{transform:rotate(90deg)}.bodyGrid{grid-template-columns:1fr}.billPanel{border-right:0;border-bottom:1px solid #e1e5d6}.billFields{grid-template-columns:1fr 1fr}.amounts{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}.amounts label:last-child{margin:0;padding:0;border:0}.sectionHeading{flex-direction:column;gap:14px}.readiness{padding:20px 16px}.required{gap:18px 12px}.sources{padding-inline:16px}.sources button{font-size:10px}.workspace>.sectionHeading{padding-inline:16px}.metrics{grid-template-columns:1fr 1fr}.totalCheck{gap:8px}.totalCheck b{font-size:14px}.resultsHeading{align-items:flex-start;flex-direction:column}.preview{font-size:9px}.amounts input{width:90px}}
 .savedFields{border:0;padding:0;margin:0;min-width:0}.page textarea{display:block;width:100%;min-height:80px;border:1px solid #d8ded3;border-radius:6px;padding:10px;margin:6px 0 14px;font:13px/1.5 Arial,sans-serif}.page textarea:focus{outline:2px solid #96b29b;outline-offset:1px}.savedFields:disabled input,.savedFields:disabled select{background:#f5f6f0;color:#56665b}.billPanel>.secondary{margin-top:20px}.notBilled label{margin:12px 0}.payment .billFields{max-width:480px;margin-bottom:16px}
+
+.billActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.printDialog {
+  width: min(94vw, 460px);
+  max-height: 85vh;
+  padding: 24px;
+  border: 1px solid #e2dbc2;
+  border-radius: 10px;
+  background: #fffdf7;
+  color: #21332d;
+}
+
+.printDialog::backdrop { background: rgb(21 39 31 / 45%); }
+.printDialog h2 { margin: 0 0 12px; color: #1c4934; }
+.printDialog p { margin: 10px 0; }
+.printChoices { display: grid; gap: 8px; border: 0; margin: 0; padding: 0; }
+.printChoices legend { margin-bottom: 8px; }
+.printChoices label { display: flex; align-items: center; gap: 8px; }
+.page .printChoices input { width: 16px; min-height: 16px; margin: 0; padding: 0; }
+.printActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
