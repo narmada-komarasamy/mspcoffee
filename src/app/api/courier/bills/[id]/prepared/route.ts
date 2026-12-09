@@ -17,7 +17,8 @@ export async function GET(request: Request, {params}: {params: Promise<{id:strin
  const invoice: CourierBill = bill.invoice;
  const draft = bill.status === 'draft';
  const bucket = auth.supabase.storage.from('courier-bills');
- const path = id + '/prepared.pdf';
+ // Keep older stored copies private and regenerate them with corrected sender codes.
+ const path = id + '/prepared-v2.pdf';
  const headers = {'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':'inline; filename="Courier-bill-'+invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g,'_')+'.pdf"'};
  if (!draft) {
    const cached = await bucket.download(path);
@@ -72,7 +73,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id:strin
    return {entity,items,extras,sharedCents,freight};
  });
  line('Amounts payable by entity (INR)',13,true);space(24);
- const positions=[40,152,192,245,289,332,374,415,464,516];
+ const positions=[40,152,192,245,289,332,374,415,464,509];
  function summaryRow(values:string[], heavy=false) {
    values.forEach((value,index)=>line(value,8,heavy,positions[index]));
    space(17);

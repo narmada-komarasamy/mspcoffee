@@ -76,6 +76,20 @@ test('an upload retry recovers a stored original after an earlier save failed',a
  assert.equal(response.status,200);assert.equal(saved,1);
 });
 
+test('legacy sender codes resolve to the same entity as current sender names',()=>{
+ const {billingEntity}=load('src/lib/courier-billing-entity.ts');
+ for(const sender of ['ME','  me  ','Sender ( ME)','Sender (ME )','Moganad Estate']){
+  assert.equal(billingEntity(sender),'Moganad Estate');
+ }
+ for(const sender of ['GE','ge ','Sender ( GE)','Sender (GE )','Gowri Estates']){
+  assert.equal(billingEntity(sender),'Gowri Estates');
+ }
+ assert.equal(billingEntity('Manager (MSP Coffee)'),'MSP Coffee');
+ assert.equal(billingEntity('Stanmore Estate'),'Stanmore Estate');
+ assert.equal(billingEntity('Some sender'),'Entity unconfirmed');
+ assert.equal(billingEntity(null),'Entity unconfirmed');
+});
+
 test('prepared PDFs use the approved shipment snapshots and reuse the stored copy',async()=>{
  const {PDFDocument}=require('pdf-lib');
  let saved,linkReads=0;
@@ -88,16 +102,16 @@ test('prepared PDFs use the approved shipment snapshots and reuse the stored cop
     async range(){
      assert.equal(table,'courier_bill_links');
      linkReads++;
-     return {data:[{line_id:'line-1',shipment_snapshot:{onBehalfOf:'Moganad Estate'}}]};
+     return {data:[{line_id:'line-1',shipment_snapshot:{onBehalfOf:'ME'}}]};
     },
    };
   },
   storage:{from(bucket){
    assert.equal(bucket,'courier-bills');
    return {
-    async download(path){assert.equal(path,id+'/prepared.pdf');return {data:saved};},
+    async download(path){assert.equal(path,id+'/prepared-v2.pdf');return {data:saved};},
     async upload(path,bytes,options){
-     assert.equal(path,id+'/prepared.pdf');
+     assert.equal(path,id+'/prepared-v2.pdf');
      assert.equal(options.upsert,false);
      saved=new Blob([bytes],{type:'application/pdf'});
      return {error:null};
