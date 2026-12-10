@@ -144,6 +144,10 @@
     width: 12%;
   }
 
+  .sheet .employmentPeriods th {
+    width: auto;
+  }
+
   .signoff {
     border-top: 1px solid #d5d8d1;
     padding-top: 1.5mm;

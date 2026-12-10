@@ -1,9 +1,17 @@
 import type { Ref } from "react";
 import { formatDate } from "@/lib/date-format";
 import { employeeFormLabels } from "@/lib/employee-form-labels";
+import type { employmentStints } from "@/lib/employee-employment-history";
+import type { AttendanceSummary } from "./attendance-controls";
 import css from "./employee-profile-print.module.css";
 
 type Field = keyof typeof employeeFormLabels;
+
+export type PrintableEmployment = {
+  periods: ReturnType<typeof employmentStints>;
+  attendance: AttendanceSummary["totals"] | null;
+  today: string;
+};
 
 type Props = {
   form: Record<Field, string>;
@@ -12,6 +20,7 @@ type Props = {
   logo: string;
   companyAddress: string;
   sheetRef: Ref<HTMLElement>;
+  employment: PrintableEmployment;
 };
 
 const personalFields: Field[] = [
@@ -49,10 +58,16 @@ function Label({ field }: { field: Field }) {
   return <BilingualLabel en={en} ta={ta} />;
 }
 
-export function EmployeeProfilePrint({ form, family, photo, logo, companyAddress, sheetRef }: Props) {
+export function EmployeeProfilePrint({ form, family, photo, logo, companyAddress, sheetRef, employment }: Props) {
   const familyRows = family.filter(({ name, relationship, age, aadhaar }) =>
     [name, relationship, age, aadhaar].some((value) => value.trim())
   );
+  const attendanceByStart = new Map(employment.attendance?.map((record) => [record.start_date, record]));
+  const recordedDays = employment.periods.flatMap(({ start }) => {
+    const days = attendanceByStart.get(start)?.days_worked;
+    return days == null ? [] : [Number(days)];
+  });
+  const missingAttendance = employment.attendance === null ? "Unavailable" : "No attendance records";
 
   const field = (key: Field) => {
     const value = form[key];
@@ -120,6 +135,35 @@ export function EmployeeProfilePrint({ form, family, photo, logo, companyAddress
       <section>
         <h2><BilingualLabel en="Employment Details" ta="பணி விவரங்கள்" /></h2>
         <dl className={css.fields}>{employmentFields.map(field)}</dl>
+      </section>
+
+      <section>
+        <h2><BilingualLabel en="Employment History" ta="பணி வரலாறு" /></h2>
+        <table className={css.employmentPeriods}>
+          <thead>
+            <tr>
+              <th scope="col"><BilingualLabel en="Date of Joining / Rejoining" ta="பணியில் சேர்ந்த / மீண்டும் சேர்ந்த தேதி" /></th>
+              <th scope="col"><BilingualLabel en="Date of Leaving" ta="பணியிலிருந்து விலகிய தேதி" /></th>
+              <th scope="col"><BilingualLabel en="Days Worked" ta="வேலை செய்த நாட்கள்" /></th>
+            </tr>
+          </thead>
+          <tbody>
+            {employment.periods.map(({ start, end, days }) => {
+              const attendance = attendanceByStart.get(start);
+              const worked = attendance?.days_worked ?? (days === 0 || attendance?.records ? "—" : missingAttendance);
+              return <tr key={start}>
+                <td>{formatDate(start)}</td>
+                <td>{formatDate(end)}</td>
+                <td>{worked}{!!attendance?.review_count && <small> · {attendance.review_count} pending review</small>}</td>
+              </tr>;
+            })}
+            {!employment.periods.length && <tr><td colSpan={3}>No employment dates recorded</td></tr>}
+          </tbody>
+          {!!recordedDays.length && <tfoot><tr>
+            <th colSpan={2} scope="row">Recorded total through {formatDate(employment.today)}</th>
+            <td>{recordedDays.reduce((sum, days) => sum + days, 0)}</td>
+          </tr></tfoot>}
+        </table>
       </section>
 
       <section>

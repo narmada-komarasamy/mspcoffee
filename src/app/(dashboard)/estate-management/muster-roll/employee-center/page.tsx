@@ -13,10 +13,10 @@ import { baminiKey, baminiTextInsertion, legacyBaminiToTamil } from "@/lib/bamin
 import { signedStorageUrl } from "@/lib/storage/urls";
 import { employeeFormLabels, type EmployeeScanContactField } from "@/lib/employee-form-labels";
 import css from "./employee-center.module.css";
-import { EmployeeProfilePrint } from "./employee-profile-print";
+import { EmployeeProfilePrint, type PrintableEmployment } from "./employee-profile-print";
 import { EmploymentHistory } from "./employment-history";
-import { AttendanceReportUpload } from "./attendance-controls";
-import { effectiveEmploymentStatus, employmentDateInIndia, type EmployeeStatus, type EmploymentBreak } from "@/lib/employee-employment-history";
+import { attendanceRequest, AttendanceReportUpload, type AttendanceSummary } from "./attendance-controls";
+import { effectiveEmploymentStatus, employmentDateInIndia, employmentStints, type EmployeeStatus, type EmploymentBreak } from "@/lib/employee-employment-history";
 import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
 
@@ -980,7 +980,8 @@ export default function EmployeeCenterPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [photo, setPhoto] = useState("");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [printProfile, setPrintProfile] = useState<{ form: FormState; family: FamilyMember[]; photo: string } | null>(null);
+  const [printProfile, setPrintProfile] = useState<{ form: FormState; family: FamilyMember[]; photo: string; employment: PrintableEmployment } | null>(null);
+  const [preparingPrint, setPreparingPrint] = useState(false);
   const printSheet = useRef<HTMLElement>(null);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
@@ -1017,17 +1018,6 @@ export default function EmployeeCenterPage() {
     return () => window.removeEventListener("afterprint", finishPrint);
   }, []);
 
-  const printEmployeeProfile = async () => {
-    flushSync(() => setPrintProfile({ form, family, photo }));
-    const sheet = printSheet.current;
-    if (!sheet) return;
-
-    await Promise.allSettled(
-      Array.from(sheet.querySelectorAll("img"), (img) => img.decode())
-    );
-    if (sheet === printSheet.current) window.print();
-  };
-
   useEffect(() => {
     if (!review) return;
 
@@ -1055,6 +1045,33 @@ export default function EmployeeCenterPage() {
     () => employees.find((employee) => employee.id === selectedId) ?? null,
     [employees, selectedId]
   );
+
+  const printEmployeeProfile = async () => {
+    const today = employmentDateInIndia();
+    const periods = employmentStints(
+      selectedEmployee ? selectedEmployee.date_of_joining : form.doj,
+      selectedEmployee?.employment_breaks ?? [], today,
+    );
+    setPreparingPrint(true);
+    try {
+      const attendance = selectedEmployee && periods.length
+        ? await attendanceRequest<AttendanceSummary>(`?employee=${encodeURIComponent(selectedEmployee.id)}`, {
+            signal: AbortSignal.timeout(5000),
+          }).then(({ totals }) => totals).catch(() => null)
+        : [];
+
+      flushSync(() => setPrintProfile({ form, family, photo, employment: { periods, attendance, today } }));
+      const sheet = printSheet.current;
+      if (!sheet) return;
+
+      await Promise.allSettled(
+        Array.from(sheet.querySelectorAll("img"), (img) => img.decode())
+      );
+      if (sheet === printSheet.current) window.print();
+    } finally {
+      setPreparingPrint(false);
+    }
+  };
 
   const selectedEmployeeDocuments = useMemo(
     () => selectedEmployee?.estate_employee_documents ?? [],
@@ -1928,9 +1945,9 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
             type="button"
             className="msp-action-button msp-action-button--secondary"
             onClick={() => void printEmployeeProfile()}
-            disabled={!form.fullName.trim() || saving}
+            disabled={!form.fullName.trim() || saving || preparingPrint}
           >
-            <Printer size={15} /> Print profile / Save PDF
+            <Printer size={15} /> {preparingPrint ? "Preparing profile…" : "Print profile / Save PDF"}
           </button>
           <Link className="msp-action-button msp-action-button--secondary" href="/user-guides/employee-profile-print">
             Print guide
