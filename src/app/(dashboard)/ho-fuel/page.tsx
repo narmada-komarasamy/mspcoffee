@@ -2,7 +2,7 @@
 import { DateInput } from '@/components/ui/date-input';
 
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
   LineChart, Line,
@@ -53,6 +53,7 @@ const MONTHS_FULL = ["January","February","March","April","May","June","July","A
 
 type TxRow = {
   id: number; date: string; month: number; year: number;
+  created_at: string | null;
   transaction_type: "PURCHASE" | "ISSUE";
   fuel_type: "DIESEL" | "PETROL";
   source: string; vehicle_number: string; estate: string;
@@ -75,6 +76,7 @@ export default function HoFuelPage() {
   const [openingStock, setOpeningStock] = useState<FuelOpeningStock | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const loadVersion = useRef(0);
 
   /* ── Theme ────────────────────────────────────────────────────────────────────── */
   const [theme, setTheme]                       = useState<HoThemeConfig>({ ...HO_THEME_DEFAULT });
@@ -110,10 +112,13 @@ export default function HoFuelPage() {
   const colors: HoColors = { teal: 'var(--t-accent)', gold: 'var(--t-gold)', red: '#e8524a', green: 'var(--t-green)' };
 
   const loadData = useCallback(async () => {
+    const version = ++loadVersion.current;
+    let opening: FuelOpeningStock | null;
     try {
       const result = await fuelRequest("/api/ho-fuel/opening-stock");
-      setOpeningStock(result.openingStock);
+      opening = result.openingStock;
     } catch {
+      if (version !== loadVersion.current) return;
       setLoadError("Could not load the HO Fuel opening stock. Please retry.");
       setLoading(false);
       return;
@@ -128,6 +133,7 @@ export default function HoFuelPage() {
         .order("date", { ascending: true })
         .order("id", { ascending: true })
         .range(from, from + size - 1);
+      if (version !== loadVersion.current) return;
       if (error) {
         setLoadError("Could not load the complete fuel register. Totals are unavailable until a successful reload.");
         setLoading(false);
@@ -138,6 +144,7 @@ export default function HoFuelPage() {
       if (data.length < size) break;
       from += size;
     }
+    setOpeningStock(opening);
     setLoadError(null);
     setRows(all.map(row => ({ ...row, ...fuelPeriod(row.date), qty_l: Number(row.qty_l), amount: Number(row.amount) })));
     setLoading(false);
@@ -200,7 +207,7 @@ export default function HoFuelPage() {
       {tab === "overview"  && <OverviewTab  rows={stockRows} totals={totals} openingStock={openingStock} colors={colors} />}
       {tab === "consumers" && <ConsumersTab rows={currentRows} colors={colors} />}
       {tab === "log"       && <LogTab       rows={rows} />}
-      {tab === "entry"     && <EntryTab     rows={rows} onSaved={loadData} />}
+      {tab === "entry"     && <EntryTab     rows={rows} onSaved={loadData} onOpenLog={() => setTab("log")} />}
 
       {/* ── Colour Customiser Panel ───────────────────────────────────────────── */}
       {showPalettePanel && (
@@ -959,8 +966,9 @@ function todayStr() { return formatFuelDate(hoFuelToday()); }
 const EMPTY_PURCHASE = { date: todayStr(), fuel_type: "DIESEL", source: "", qty_l: "", amount: "", mode_of_payment: "", remarks: "" };
 const EMPTY_ISSUE    = { date: todayStr(), fuel_type: "PETROL", vehicle_number: "", vehicle_name: "", estate: "", qty_l: "", receiver_name: "", source: "HO STORE", remarks: "" };
 
-function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
+function EntryTab({ rows, onSaved, onOpenLog }: { rows: TxRow[]; onSaved: () => Promise<void>; onOpenLog: () => void }) {
   const [sessionCount, setSessionCount] = useState(0);
+  const [lastSavedId, setLastSavedId] = useState<number | null>(null);
   const [purchase, setPurchase] = useState({ ...EMPTY_PURCHASE });
   const [issue,    setIssue]    = useState({ ...EMPTY_ISSUE });
   const [pMsg, setPMsg] = useState<{ type: "success"|"error"; text: string } | null>(null);
@@ -985,6 +993,13 @@ function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
 
   const estates  = useMemo(() => Array.from(new Set(rows.filter(r=>r.estate).map(r=>r.estate))).sort(), [rows]);
   const vehicles = useMemo(() => Array.from(new Set(rows.filter(r=>r.vehicle_number).map(r=>r.vehicle_number))).sort(), [rows]);
+  const recentRows = useMemo(() => {
+    const lastSaved = rows.find(row => row.id === lastSavedId);
+    const recent = rows.filter(row => row.id !== lastSavedId).sort((a, b) =>
+      (b.created_at ?? b.date).localeCompare(a.created_at ?? a.date) || b.id - a.id
+    );
+    return lastSaved ? [lastSaved, ...recent.slice(0, 9)] : recent.slice(0, 10);
+  }, [rows, lastSavedId]);
 
   function parseDate(s: string) {
     const date = parseFuelDate(s);
@@ -1003,12 +1018,13 @@ function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
     if (!bills.length || !reviewed || !['DIESEL','PETROL'].includes(purchase.fuel_type) || !(Number(purchase.amount) > 0)) { setPMsg({ type:"error",text:"Attach a bill, enter its fuel type and total cost, and confirm all details." }); return; }
     setPSaving(true); setPMsg(null);
     try {
-      await fuelRequest('/api/ho-fuel/purchases', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...purchase, date, qty_l:Number(purchase.qty_l), amount:Number(purchase.amount), bill_ids:bills.map(b => b.id), reviewed }) });
+      const result = await fuelRequest('/api/ho-fuel/purchases', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...purchase, date, qty_l:Number(purchase.qty_l), amount:Number(purchase.amount), bill_ids:bills.map(b => b.id), reviewed }) });
+      setLastSavedId(Number(result.id));
       setPMsg({ type:"success",text:`✓ Purchase saved — ${purchase.qty_l} L of ${purchase.fuel_type} on ${purchase.date}` });
       setSessionCount(c => c+1);
       setPurchase({ ...EMPTY_PURCHASE, date:purchase.date, fuel_type:purchase.fuel_type });
       setBills([]); setReviewed(false); setReadNote('');
-      onSaved();
+      await onSaved();
     } catch (error) { setPMsg({ type:"error",text:error instanceof Error ? error.message : 'Unable to save purchase.' }); }
     finally { setPSaving(false); }
   }
@@ -1023,28 +1039,29 @@ function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
     if (!parseFuelDate(issue.date) || parseFuelDate(issue.date) > hoFuelToday()) { setIMsg({ type: "error", text: "Enter a valid date in DD/MM/YYYY format, through today." }); return; }
     setISaving(true); setIMsg(null);
     const { date, month, year } = parseDate(issue.date);
-    const { error } = await supabase.from("ho_fuel_log").insert([{
-      date, month, year,
-      transaction_type: "ISSUE",
-      fuel_type: issue.fuel_type,
-      source: "HO STORE",
-      vehicle_number: issue.vehicle_number.trim(),
-      vehicle_name: issue.vehicle_name.trim(),
-      estate: issue.estate,
-      qty_l: parseFloat(issue.qty_l),
-      amount: 0,
-      mode_of_payment: "",
-      receiver_name: issue.receiver_name.trim(),
-      remarks: issue.remarks.trim(),
-    }]);
-    setISaving(false);
-    if (error) { setIMsg({ type:"error", text: error.message }); }
-    else {
+    try {
+      const { data, error } = await supabase.from("ho_fuel_log").insert([{
+        date, month, year,
+        transaction_type: "ISSUE",
+        fuel_type: issue.fuel_type,
+        source: "HO STORE",
+        vehicle_number: issue.vehicle_number.trim(),
+        vehicle_name: issue.vehicle_name.trim(),
+        estate: issue.estate,
+        qty_l: parseFloat(issue.qty_l),
+        amount: 0,
+        mode_of_payment: "",
+        receiver_name: issue.receiver_name.trim(),
+        remarks: issue.remarks.trim(),
+      }]).select("id").single();
+      if (error) throw new Error(error.message);
+      setLastSavedId(Number(data.id));
       setIMsg({ type:"success", text: `✓ Issue saved — ${issue.qty_l} L of ${issue.fuel_type} to ${issue.vehicle_number}` });
       setSessionCount(c => c+1);
       setIssue({ ...EMPTY_ISSUE, date: issue.date, fuel_type: issue.fuel_type });
-      onSaved();
-    }
+      await onSaved();
+    } catch (error) { setIMsg({ type:"error", text:error instanceof Error ? error.message : "Unable to save issue." }); }
+    finally { setISaving(false); }
   }
 
   return (
@@ -1131,7 +1148,7 @@ function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
             </div>
             </fieldset>
             {pMsg && (
-              <div className={`${css.formMsg} ${pMsg.type === "success" ? css.formMsgSuccess : css.formMsgError}`}>
+              <div role={pMsg.type === "success" ? "status" : "alert"} className={`${css.formMsg} ${pMsg.type === "success" ? css.formMsgSuccess : css.formMsgError}`}>
                 {pMsg.text}
               </div>
             )}
@@ -1212,13 +1229,45 @@ function EntryTab({ rows, onSaved }: { rows: TxRow[]; onSaved: () => void }) {
               </button>
             </div>
             {iMsg && (
-              <div className={`${css.formMsg} ${iMsg.type === "success" ? css.formMsgSuccess : css.formMsgError}`}>
+              <div role={iMsg.type === "success" ? "status" : "alert"} className={`${css.formMsg} ${iMsg.type === "success" ? css.formMsgSuccess : css.formMsgError}`}>
                 {iMsg.text}
               </div>
             )}
           </div>
         </div>
       </div>
+      <section className={css.recentTransactions} aria-labelledby="recent-fuel-transactions">
+        <div className={css.recentTransactionsHeader}>
+          <h2 id="recent-fuel-transactions">Recent transactions</h2>
+          <button type="button" className="msp-action-button msp-action-button--secondary" onClick={onOpenLog}>
+            Open Transaction Log
+          </button>
+        </div>
+        <div className={css.tableCard}>
+          <table className={css.table} aria-labelledby="recent-fuel-transactions">
+            <thead>
+              <tr><th>Date</th><th>Type</th><th>Fuel</th><th>Supplier / Vehicle or equipment</th><th>Estate</th><th className={css.tdRight}>Qty (L)</th><th>Remarks</th></tr>
+            </thead>
+            <tbody>
+              {recentRows.length === 0 && <tr><td colSpan={7}>No transactions saved yet.</td></tr>}
+              {recentRows.map(row => (
+                <tr key={row.id} className={row.id === lastSavedId ? css.lastSavedTransaction : undefined}>
+                  <td className={css.recentTransactionDate}>
+                    {formatFuelDate(row.date)}
+                    {row.id === lastSavedId && <small>Just saved</small>}
+                  </td>
+                  <td><span className={row.transaction_type === "PURCHASE" ? css.badgePurchase : css.badgeIssue}>{row.transaction_type}</span></td>
+                  <td><span className={row.fuel_type === "DIESEL" ? css.badgeDiesel : css.badgePetrol}>{row.fuel_type}</span></td>
+                  <td>{row.transaction_type === "PURCHASE" ? row.source : row.vehicle_number || row.vehicle_name}</td>
+                  <td>{row.estate || "—"}</td>
+                  <td className={css.tdNum}>{row.qty_l.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</td>
+                  <td>{row.remarks || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
