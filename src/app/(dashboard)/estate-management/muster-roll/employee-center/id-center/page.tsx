@@ -4,6 +4,7 @@ import { CSSProperties, ChangeEvent, useEffect, useMemo, useState } from "react"
 import Link from "next/link";
 import { ArrowLeft, IdCard, Loader2, Mail, Printer, RotateCcw, Send, Upload, Users, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { effectiveEmploymentStatus, employmentDateInIndia, type EmployeeStatus, type EmploymentBreak } from "@/lib/employee-employment-history";
 import css from "./id-center.module.css";
 
 type EmployeeIdRecord = {
@@ -11,7 +12,8 @@ type EmployeeIdRecord = {
   full_name: string;
   employee_code: string | null;
   estate_name: string;
-  status: string;
+  status: EmployeeStatus;
+  employment_breaks?: EmploymentBreak[];
   job_role: string | null;
   section_division: string | null;
   mobile_number: string | null;
@@ -580,7 +582,8 @@ export default function EmployeeIdCenterPage() {
 
   const selectedSummary = useMemo(() => {
     if (!employee) return "";
-    return [employee.employee_code || "No employee code", employee.estate_name, employee.status]
+    const status = effectiveEmploymentStatus(employee.status, employee.employment_breaks ?? [], employmentDateInIndia());
+    return [employee.employee_code || "No employee code", employee.estate_name, status]
       .filter(Boolean)
       .join(" | ");
   }, [employee]);
@@ -624,7 +627,7 @@ export default function EmployeeIdCenterPage() {
       supabase
         .from("estate_employees")
         .select(
-          "id, full_name, employee_code, estate_name, status, job_role, section_division, mobile_number, blood_group, current_address, permanent_address, photo_public_url"
+          "id, full_name, employee_code, estate_name, status, employment_breaks, job_role, section_division, mobile_number, blood_group, current_address, permanent_address, photo_public_url"
         )
         .eq("id", employeeId)
         .is("merged_into", null)

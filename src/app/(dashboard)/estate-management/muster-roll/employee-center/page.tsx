@@ -14,6 +14,9 @@ import { signedStorageUrl } from "@/lib/storage/urls";
 import { employeeFormLabels, type EmployeeScanContactField } from "@/lib/employee-form-labels";
 import css from "./employee-center.module.css";
 import { EmployeeProfilePrint } from "./employee-profile-print";
+import { EmploymentHistory } from "./employment-history";
+import { AttendanceReportUpload } from "./attendance-controls";
+import { effectiveEmploymentStatus, employmentDateInIndia, type EmployeeStatus, type EmploymentBreak } from "@/lib/employee-employment-history";
 import { AadhaarDuplicateWarning, employeeIdentityRequest, HrIdentityReviews, normalizeAadhaar } from "./identity-review";
 import type { AadhaarMatch } from "./identity-review";
 
@@ -48,7 +51,8 @@ type EmployeeRow = {
   id: string;
   estate_name: string;
   employee_code: string | null;
-  status: "applicant" | "active" | "inactive" | "left";
+  status: EmployeeStatus;
+  employment_breaks?: EmploymentBreak[];
   full_name: string;
   parent_spouse_name: string | null;
   date_of_birth: string | null;
@@ -1082,7 +1086,22 @@ export default function EmployeeCenterPage() {
     );
   }, [employees, search]);
 
-  const activeCount = employees.filter((employee) => employee.status === "active").length;
+  const [employmentToday, setEmploymentToday] = useState(employmentDateInIndia);
+  const [attendanceImportVersion, setAttendanceImportVersion] = useState(0);
+  useEffect(() => {
+    const refreshDate = () => setEmploymentToday(employmentDateInIndia());
+    const timer = window.setInterval(refreshDate, 30_000);
+    window.addEventListener("focus", refreshDate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDate);
+    };
+  }, []);
+
+  const registryStatus = (employee: EmployeeRow) =>
+    effectiveEmploymentStatus(employee.status, employee.employment_breaks ?? [], employmentToday);
+  const activeCount = employees.filter((employee) => registryStatus(employee) === "active").length;
+  const historyControlsStatus = selectedEmployee?.employment_breaks?.some(({ leaving }) => leaving <= employmentToday);
 
   const loadEmployees = useCallback(async () => {
     setLoading(true);
@@ -1842,7 +1861,7 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
                     <strong>{employee.full_name}</strong>
                     <small>{employee.employee_code || "No employee code"} · {employee.estate_name}</small>
                   </span>
-                  <em>{employee.status}</em>
+                  <em>{registryStatus(employee)}</em>
                 </button>
               ))
             ) : (
@@ -1929,16 +1948,21 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <button
                 key={item}
                 type="button"
-                className={`${css.statusPill} ${selectedEmployee?.status === item ? css.statusPillActive : ""}`}
+                className={`${css.statusPill} ${selectedEmployee && registryStatus(selectedEmployee) === item ? css.statusPillActive : ""}`}
                 onClick={() => updateEmployeeStatus(item)}
-                disabled={!selectedId || saving}
+                disabled={!selectedId || saving || historyControlsStatus}
               >
                 {item}
               </button>
             ))}
+            {historyControlsStatus && <span>Managed by employment dates</span>}
           </div>
           <span className={css.status} role="status">{status}</span>
         </div>
+
+        {!review && currentUser && (canReviewIdentity || (currentUser.role === "supervisor" && /^stanmore(?: estate)?$/i.test(currentUser.estate?.trim() ?? ""))) && (
+          <AttendanceReportUpload disabled={saving || readingForm} onImported={() => setAttendanceImportVersion((current) => current + 1)} />
+        )}
 
         <section className={css.documentPanel} hidden={Boolean(review)} inert={readingForm || Boolean(review)}>
           <input
@@ -2319,6 +2343,20 @@ ${field("emName", "Emergency Contact Name & Relation", form.emName)}${field("emN
               <div className={css.field}><FieldLabel en="EPF/PF UAN / Member ID" ta="EPF/PF UAN எண்" /><input className={css.input} value={form.epf} onChange={(e) => update("epf", e.target.value)} /></div>
               <div className={css.field}><FieldLabel en="ESI Number (if applicable)" ta="ESI எண் (இருந்தால்)" /><input className={css.input} value={form.esi} onChange={(e) => update("esi", e.target.value)} /></div>
             </div>
+            {!review && selectedEmployee?.employment_breaks && (
+              <EmploymentHistory
+                key={selectedEmployee.id}
+                employeeId={selectedEmployee.id}
+                joined={selectedEmployee.date_of_joining}
+                history={selectedEmployee.employment_breaks}
+                today={employmentToday}
+                disabled={saving}
+                attendanceImportVersion={attendanceImportVersion}
+                onSaved={(history) => setEmployees((current) => current.map((employee) =>
+                  employee.id === selectedEmployee.id ? { ...employee, employment_breaks: history } : employee
+                ))}
+              />
+            )}
           </section>
 
           <section className={css.block}>
